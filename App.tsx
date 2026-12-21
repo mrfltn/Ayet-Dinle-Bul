@@ -128,7 +128,7 @@ function StatusText({ state, ready }: { state: ListenState; ready: boolean }) {
         <Text style={styles.status}>
           Yapay zekâ modeli indiriliyor… %{Math.round(state.progress * 100)}
           {'\n'}
-          <Text style={styles.hint}>Sadece ilk seferde iner (yaklaşık 80 MB).</Text>
+          <Text style={styles.hint}>Sadece ilk seferde iner (yaklaşık 110 MB, Wi-Fi önerilir).</Text>
         </Text>
       );
     case 'idle':

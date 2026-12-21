@@ -36,10 +36,14 @@ export function loadWhisper(onProgress?: (p: LoadProgress) => void): Promise<Asr
     const tf = await importUrl(root + 'vendor/transformers.min.js');
     tf.env.allowRemoteModels = false;
     tf.env.allowLocalModels = true;
-    tf.env.localModelPath = root + 'models/';
+    // Tam adres (http://...) verilirse kütüphane dosyaların varlığını kontrol etmeyip tokenizer'ı
+    // atlıyor; bu yüzden sitenin kök yolunu (ör. /Ayet-Dinle-Bul/models/) veriyoruz.
+    tf.env.localModelPath = new URL(root).pathname + 'models/';
     tf.env.backends.onnx.wasm.wasmPaths = root + 'vendor/';
     // GitHub Pages çok iş parçacığına izin vermediği için tek iş parçacığı kullanıyoruz.
     tf.env.backends.onnx.wasm.numThreads = 1;
+    // Modeli ayrı bir iş parçacığında (worker) çalıştır: ana iş parçacığı kilitlenirse mikrofon sesi kaybolur.
+    tf.env.backends.onnx.wasm.proxy = true;
 
     const files = new Map<string, LoadProgress>();
     const asr = await tf.pipeline('automatic-speech-recognition', 'whisper-quran', {
@@ -77,30 +81,63 @@ export async function transcribe(asr: Asr, audio: Float32Array): Promise<string>
 }
 
 /** Mikrofondan 16 kHz tek kanallı ses toplar. */
+// Ses iş parçacığında çalışan küçük kaydedici: gelen ses bloklarını ~0,1 sn'lik paketler halinde gönderir.
+const WORKLET_SOURCE = `
+class AyetRecorder extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(4096); this.n = 0; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch) {
+      for (let i = 0; i < ch.length; i++) {
+        this.buf[this.n++] = ch[i];
+        if (this.n === this.buf.length) { this.port.postMessage(this.buf); this.buf = new Float32Array(4096); this.n = 0; }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('ayet-recorder', AyetRecorder);
+`;
+
 export class MicRecorder {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
-  private node: ScriptProcessorNode | null = null;
+  private node: AudioNode | null = null;
   private chunks: Float32Array[] = [];
   private length = 0;
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     const Ctx = window.AudioContext || (window as any).webkitAudioContext;
     this.ctx = new Ctx();
     await this.ctx.resume();
     const source = this.ctx.createMediaStreamSource(this.stream);
-    this.node = this.ctx.createScriptProcessor(4096, 1, 1);
     const rate = this.ctx.sampleRate;
-    this.node.onaudioprocess = (e) => {
-      const data = resample(e.inputBuffer.getChannelData(0), rate, SAMPLE_RATE);
+    const onData = (input: Float32Array) => {
+      const data = resample(input, rate, SAMPLE_RATE);
       this.chunks.push(data);
       this.length += data.length;
     };
-    source.connect(this.node);
-    // Bazı tarayıcılar işlemcinin çalışması için çıkışa bağlı olmasını istiyor (ses çalınmaz, çıkış sessiz).
+
+    // Ses, tarayıcının ayrı ses iş parçacığında (AudioWorklet) toplanır; böylece yapay zekâ
+    // çalışırken bile hiçbir parça kaybolmaz.
+    if (this.ctx.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'application/javascript' }));
+      await this.ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const worklet = new AudioWorkletNode(this.ctx, 'ayet-recorder');
+      worklet.port.onmessage = (e) => onData(e.data as Float32Array);
+      source.connect(worklet);
+      this.node = worklet;
+    } else {
+      const proc = this.ctx.createScriptProcessor(4096, 1, 1);
+      proc.onaudioprocess = (e) => onData(e.inputBuffer.getChannelData(0));
+      source.connect(proc);
+      this.node = proc;
+    }
+    // Bazı tarayıcılar işlemcinin çalışması için çıkışa bağlı olmasını istiyor (çıkış sessiz).
     const mute = this.ctx.createGain();
     mute.gain.value = 0;
     this.node.connect(mute);

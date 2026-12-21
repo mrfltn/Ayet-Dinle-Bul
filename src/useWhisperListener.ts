@@ -5,8 +5,8 @@ import { loadWhisper, MicRecorder, transcribe } from './engines/whisperWeb';
 
 /** Bu kadar ses toplanmadan ilk tanıma denenmez (saniye). */
 const FIRST_WINDOW_S = 5;
-/** Her tanımada en fazla son kaç saniyelik ses kullanılır. */
-const WINDOW_S = 14;
+/** Her tanımada en fazla son kaç saniyelik ses kullanılır (Whisper en fazla 30 sn işler). */
+const WINDOW_S = 28;
 /** İki tanıma arasında en az bu kadar yeni ses birikmeli (saniye). */
 const STEP_S = 3;
 /** Bundan sessiz pencereler atlanır (Whisper sessizlikte uydurabiliyor). */
@@ -16,10 +16,12 @@ const CONFIDENT_LETTERS = 18;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Best = { match: Match; heard: string; letters: number };
+type Best = { match: Match; heard: string; letters: number; ambiguous: boolean };
 
 function better(a: Best | null, b: Best) {
   if (!a) return true;
+  // Aynı ayet daha uzun bir yazıyla tekrar bulunduysa yenisi daha güvenilir.
+  if (a.match.surah === b.match.surah && a.match.ayah === b.match.ayah) return b.letters >= a.letters || b.match.score > a.match.score;
   // Puanı yüksek olan; eşitse daha uzun yazıdan çıkan sonuç
   return b.match.score > a.match.score + 0.02 || (Math.abs(b.match.score - a.match.score) <= 0.02 && b.letters > a.letters);
 }
@@ -81,14 +83,21 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
           if (!alive()) return;
           if (text) {
             lastHeard = text;
-            const m = matcher.find(text, 3)[0];
+            const [m, second] = matcher.find(text, 3);
             const letters = text.replace(/\s/g, '').length;
-            if (m && letters >= 8) {
-              const cand = { match: m, heard: text, letters };
+            if (m && letters >= 12) {
+              // Aynı ifade Kuran'da birden fazla yerde geçiyorsa (ör. "فبأي آلاء ربكما تكذبان")
+              // hangisi olduğunu anlamak için dinlemeye devam ederiz.
+              const ambiguous = !!second && second.score >= m.score - 0.1;
+              const cand = { match: m, heard: text, letters, ambiguous };
               if (better(best, cand)) best = cand;
+              if (m.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS && !ambiguous) {
+                best = cand;
+                setState({ kind: 'listening', heard: text, best: m, startedAt });
+                break;
+              }
             }
             setState({ kind: 'listening', heard: text, best: best?.match, startedAt });
-            if (best && best.match.score >= CONFIDENT_SCORE && best.letters >= CONFIDENT_LETTERS) break;
           }
         } else {
           processedAt = rec.seconds;
