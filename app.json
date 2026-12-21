@@ -1,17 +1,23 @@
 {
   "expo": {
-    "name": "kuran-dinle",
-    "slug": "kuran-dinle",
+    "name": "Ayet Bul",
+    "slug": "ayet-bul",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0E2A22",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ayetbul.app",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
+      "package": "com.ayetbul.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0E2A22",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +25,21 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "name": "Ayet Bul",
+      "lang": "tr"
+    },
+    "plugins": [
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Okunan ayeti dinleyebilmek için mikrofonunuza erişmemiz gerekiyor.",
+          "speechRecognitionPermission": "Duyulan Arapça okumayı yazıya çevirip ayeti bulabilmek için konuşma tanımayı kullanıyoruz."
+        }
+      ]
+    ],
+    "experiments": {
+      "baseUrl": "/ayet-bul"
     }
   }
 }

@@ -1,20 +1,237 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { QuranData, QuranMatcher, Match } from './src/quran/matcher';
+import { useAyahListener } from './src/useAyahListener';
+
+const COLORS = {
+  bg: '#0E2A22',
+  card: '#163A30',
+  accent: '#D9B45A',
+  text: '#F3EFE4',
+  muted: '#A9B8AF',
+};
+
+function useMatcher() {
+  const [matcher, setMatcher] = useState<QuranMatcher | null>(null);
+  useEffect(() => {
+    // Kuran dizinini ilk ekran çizildikten sonra hazırlıyoruz ki açılış takılmasın.
+    const id = setTimeout(() => {
+      const data: QuranData = require('./src/data/quran.json');
+      setMatcher(new QuranMatcher(data));
+    }, 50);
+    return () => clearTimeout(id);
+  }, []);
+  return matcher;
+}
 
 export default function App() {
+  const matcher = useMatcher();
+  const { state, start, stop, reset } = useAyahListener(matcher);
+
   return (
     <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
+      <StatusBar style="light" />
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <Text style={styles.title}>Ayet Bul</Text>
+        <Text style={styles.subtitle}>Okunan ayeti dinler, sure ve ayet numarasını bulur</Text>
+
+        {state.kind === 'found' ? (
+          <Results matches={state.matches} matcher={matcher!} />
+        ) : (
+          <View style={styles.center}>
+            <ListenButton
+              listening={state.kind === 'listening'}
+              disabled={!matcher}
+              onPress={state.kind === 'listening' ? stop : start}
+            />
+            <StatusText state={state} ready={!!matcher} />
+          </View>
+        )}
+
+        {state.kind === 'found' && (
+          <Pressable style={styles.secondaryButton} onPress={reset}>
+            <Text style={styles.secondaryButtonText}>Tekrar dinle</Text>
+          </Pressable>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+function ListenButton(props: { listening: boolean; disabled: boolean; onPress: () => void }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!props.listening) {
+      pulse.stopAnimation();
+      pulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(pulse, { toValue: 1, duration: 1400, easing: Easing.out(Easing.ease), useNativeDriver: Platform.OS !== 'web' }),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [props.listening, pulse]);
+
+  const ringScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.6] });
+  const ringOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] });
+
+  return (
+    <View style={styles.buttonWrap}>
+      {props.listening && (
+        <Animated.View style={[styles.ring, { transform: [{ scale: ringScale }], opacity: ringOpacity }]} />
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.listening ? 'Dinlemeyi durdur' : 'Dinle'}
+        disabled={props.disabled}
+        onPress={props.onPress}
+        style={({ pressed }) => [styles.button, (pressed || props.disabled) && { opacity: 0.7 }]}
+      >
+        {props.disabled ? (
+          <ActivityIndicator color={COLORS.bg} />
+        ) : (
+          <Text style={styles.buttonText}>{props.listening ? 'Durdur' : 'Dinle'}</Text>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+function StatusText({ state, ready }: { state: ReturnType<typeof useAyahListener>['state']; ready: boolean }) {
+  if (!ready) return <Text style={styles.status}>Hazırlanıyor…</Text>;
+  switch (state.kind) {
+    case 'idle':
+      return <Text style={styles.status}>Butona basın ve telefonu okunan sese yaklaştırın.</Text>;
+    case 'listening':
+      return (
+        <View style={styles.center}>
+          <Text style={styles.status}>Dinleniyor…</Text>
+          {!!state.heard && <Text style={styles.heard}>{state.heard}</Text>}
+        </View>
+      );
+    case 'notFound':
+      return (
+        <View style={styles.center}>
+          <Text style={styles.status}>Ayet bulunamadı. Biraz daha uzun dinleyerek tekrar deneyin.</Text>
+          {!!state.heard && <Text style={styles.heard}>{state.heard}</Text>}
+        </View>
+      );
+    case 'error':
+      return <Text style={[styles.status, { color: '#F2A08A' }]}>{state.message}</Text>;
+    default:
+      return null;
+  }
+}
+
+function toArabicDigits(n: number) {
+  return String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+}
+
+function ayahLabel(m: Match) {
+  return m.ayahEnd !== m.ayah ? `${m.ayah}-${m.ayahEnd}. ayetler` : `${m.ayah}. ayet`;
+}
+
+function Results({ matches, matcher }: { matches: Match[]; matcher: QuranMatcher }) {
+  const [best, ...others] = matches;
+  const surah = matcher.surahName(best.surah);
+  const rows = useMemo(() => {
+    const list = [];
+    for (let a = best.ayah; a <= best.ayahEnd; a++) {
+      const row = matcher.ayahRow(best.surah, a);
+      if (row) list.push(row);
+    }
+    return list;
+  }, [best, matcher]);
+
+  return (
+    <View>
+      <View style={styles.card}>
+        <Text style={styles.surahAr}>{surah.ar}</Text>
+        <Text style={styles.surahTr}>
+          {surah.tr} Suresi · {ayahLabel(best)}
+        </Text>
+        <Text style={styles.meta}>
+          {best.surah}. sure · benzerlik %{Math.round(best.score * 100)}
+        </Text>
+        {rows.map((row) => (
+          <View key={row[1]} style={styles.ayahBlock}>
+            <Text style={styles.arabic}>
+              {row[2]} ﴿{toArabicDigits(row[1])}﴾
+            </Text>
+            <Text style={styles.meal}>{row[3]}</Text>
+          </View>
+        ))}
+        <Text style={styles.source}>Meal: Diyanet İşleri</Text>
+      </View>
+
+      {others.length > 0 && (
+        <View style={styles.others}>
+          <Text style={styles.othersTitle}>Diğer olasılıklar</Text>
+          {others.map((m) => (
+            <Text key={`${m.surah}:${m.ayah}`} style={styles.otherItem}>
+              {matcher.surahName(m.surah).tr} Suresi, {ayahLabel(m)} (%{Math.round(m.score * 100)})
+            </Text>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
+  container: { flex: 1, backgroundColor: COLORS.bg },
+  scroll: { padding: 24, paddingTop: 72, paddingBottom: 48, flexGrow: 1 },
+  title: { color: COLORS.accent, fontSize: 32, fontWeight: '700', textAlign: 'center' },
+  subtitle: { color: COLORS.muted, fontSize: 15, textAlign: 'center', marginTop: 6, marginBottom: 40 },
+  center: { alignItems: 'center' },
+  buttonWrap: { width: 220, height: 220, alignItems: 'center', justifyContent: 'center', marginVertical: 24 },
+  ring: { position: 'absolute', width: 180, height: 180, borderRadius: 90, backgroundColor: COLORS.accent },
+  button: {
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    backgroundColor: COLORS.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
   },
+  buttonText: { color: COLORS.bg, fontSize: 30, fontWeight: '700' },
+  status: { color: COLORS.text, fontSize: 16, textAlign: 'center', marginTop: 8, lineHeight: 22 },
+  heard: { color: COLORS.muted, fontSize: 20, textAlign: 'center', marginTop: 16, writingDirection: 'rtl' },
+  card: { backgroundColor: COLORS.card, borderRadius: 20, padding: 20 },
+  surahAr: { color: COLORS.accent, fontSize: 28, textAlign: 'center' },
+  surahTr: { color: COLORS.text, fontSize: 24, fontWeight: '700', textAlign: 'center', marginTop: 8 },
+  meta: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 4, marginBottom: 12 },
+  ayahBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2E5547', paddingTop: 14, marginTop: 10 },
+  arabic: { color: COLORS.text, fontSize: 26, lineHeight: 48, textAlign: 'right', writingDirection: 'rtl' },
+  meal: { color: COLORS.muted, fontSize: 16, lineHeight: 23, marginTop: 10 },
+  source: { color: '#6F8579', fontSize: 12, marginTop: 14, textAlign: 'right' },
+  others: { marginTop: 20 },
+  othersTitle: { color: COLORS.muted, fontSize: 14, marginBottom: 6 },
+  otherItem: { color: COLORS.text, fontSize: 15, marginBottom: 4 },
+  secondaryButton: {
+    marginTop: 28,
+    alignSelf: 'center',
+    borderColor: COLORS.accent,
+    borderWidth: 1.5,
+    borderRadius: 24,
+    paddingHorizontal: 28,
+    paddingVertical: 12,
+  },
+  secondaryButtonText: { color: COLORS.accent, fontSize: 17, fontWeight: '600' },
 });
