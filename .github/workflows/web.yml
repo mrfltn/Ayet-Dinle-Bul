@@ -27,6 +27,15 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm test
+      - name: Yapay zekâ kütüphanesini ve Kuran modelini ekle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/copy-vendor.mjs
+          mkdir -p public/models
+          gh release download model-base-v1 --repo "${{ github.repository }}" --pattern whisper-quran.tar.gz --dir /tmp
+          tar -xzf /tmp/whisper-quran.tar.gz -C public/models
+          du -sh public/models/*
       - run: npx expo export --platform web
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -12,7 +12,11 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { QuranData, QuranMatcher, Match } from './src/quran/matcher';
-import { MAX_LISTEN_MS, SURE_SCORE, useAyahListener } from './src/useAyahListener';
+import { ListenState, MAX_LISTEN_MS, SURE_SCORE, useAyahListener } from './src/useAyahListener';
+import { useWhisperListener } from './src/useWhisperListener';
+
+// Web sürümünde Kuran'a özel yapay zekâ modeli, iPhone uygulamasında (şimdilik) telefonun dikte özelliği.
+const useListener = Platform.OS === 'web' ? useWhisperListener : useAyahListener;
 
 const COLORS = {
   bg: '#0E2A22',
@@ -37,7 +41,11 @@ function useMatcher() {
 
 export default function App() {
   const matcher = useMatcher();
-  const { state, start, stop, reset } = useAyahListener(matcher);
+  const { state, start, stop, reset, preload } = useListener(matcher);
+  useEffect(() => {
+    // Modeli butona basılmadan önce indirmeye başlıyoruz ki bekleme kısalsın.
+    if (matcher) preload();
+  }, [matcher, preload]);
 
   return (
     <View style={styles.container}>
@@ -55,7 +63,7 @@ export default function App() {
           <View style={styles.center}>
             <ListenButton
               listening={state.kind === 'listening'}
-              disabled={!matcher}
+              disabled={!matcher || state.kind === 'loading'}
               onPress={state.kind === 'listening' ? stop : start}
             />
             <StatusText state={state} ready={!!matcher} />
@@ -112,9 +120,17 @@ function ListenButton(props: { listening: boolean; disabled: boolean; onPress: (
   );
 }
 
-function StatusText({ state, ready }: { state: ReturnType<typeof useAyahListener>['state']; ready: boolean }) {
+function StatusText({ state, ready }: { state: ListenState; ready: boolean }) {
   if (!ready) return <Text style={styles.status}>Hazırlanıyor…</Text>;
   switch (state.kind) {
+    case 'loading':
+      return (
+        <Text style={styles.status}>
+          Yapay zekâ modeli indiriliyor… %{Math.round(state.progress * 100)}
+          {'\n'}
+          <Text style={styles.hint}>Sadece ilk seferde iner (yaklaşık 80 MB).</Text>
+        </Text>
+      );
     case 'idle':
       return <Text style={styles.status}>Butona basın ve telefonu okunan sese yaklaştırın.</Text>;
     case 'listening':

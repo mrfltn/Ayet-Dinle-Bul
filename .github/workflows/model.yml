@@ -28,6 +28,14 @@ jobs:
           python-version: '3.12'
       - run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/model-requirements.txt
       - run: python scripts/convert-model.py "${{ inputs.model }}" out/whisper-quran "${{ inputs.base }}"
+      - name: Release'e yükle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -C out -czf whisper-quran.tar.gz whisper-quran
+          ls -la whisper-quran.tar.gz
+          gh release delete "${{ inputs.tag }}" --yes --cleanup-tag || true
+          gh release create "${{ inputs.tag }}" whisper-quran.tar.gz --title "${{ inputs.tag }}" --notes "Kaynak: ${{ inputs.model }} (ONNX, 8-bit)"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -43,11 +51,10 @@ jobs:
             curl -sSfL "https://everyayah.com/data/$r.mp3" -o "samples/$name.mp3" || continue
             ffmpeg -loglevel error -i "samples/$name.mp3" -ac 1 -ar 16000 -f f32le "samples/$name.raw"
           done
-          npx tsx scripts/test-model.ts out/whisper-quran samples/*.raw
-      - name: Release'e yükle
+          tar -czf samples.tar.gz samples/*.mp3
+          npx tsx scripts/test-model.mts out/whisper-quran samples/*.raw
+      - name: Deneme kayıtlarını da Release'e ekle
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tar -C out -czf whisper-quran.tar.gz whisper-quran
-          gh release delete "${{ inputs.tag }}" --yes --cleanup-tag || true
-          gh release create "${{ inputs.tag }}" whisper-quran.tar.gz --title "${{ inputs.tag }}" --notes "Kaynak: ${{ inputs.model }} (ONNX, 8-bit)"
+        run: gh release upload "${{ inputs.tag }}" samples.tar.gz --clobber

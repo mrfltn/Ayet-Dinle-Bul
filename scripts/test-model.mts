@@ -1,6 +1,6 @@
 /**
  * Dönüştürülen modeli gerçek hafız kayıtlarıyla dener ve bulunan ayeti yazdırır.
- * Kullanım: npx tsx scripts/test-model.ts <model-klasoru> <ses.raw (16 kHz mono float32)> ...
+ * Kullanım: npx tsx scripts/test-model.mts <model-klasoru> <ses.raw (16 kHz mono float32)> ...
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

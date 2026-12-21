@@ -17,6 +17,7 @@ export const MAX_LISTEN_MS = 60000;
 
 export type ListenState =
   | { kind: 'idle' }
+  | { kind: 'loading'; progress: number }
   | { kind: 'listening'; heard: string; best?: Match; startedAt: number }
   | { kind: 'found'; heard: string; matches: Match[] }
   | { kind: 'notFound'; heard: string }
@@ -125,5 +126,5 @@ export function useAyahListener(matcher: QuranMatcher | null) {
     setState({ kind: 'idle' });
   }, []);
 
-  return { state, start, stop: finish, reset };
+  return { state, start, stop: finish, reset, preload: () => {} };
 }

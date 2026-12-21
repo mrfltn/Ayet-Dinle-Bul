@@ -39,3 +39,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Derleme sırasında üretilenler
+public/vendor/
+public/models/

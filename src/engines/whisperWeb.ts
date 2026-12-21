@@ -1,0 +1,161 @@
+/**
+ * Tarayıcıda çalışan Kuran'a özel ses tanıma.
+ *
+ * Tarteel'in Kuran tilavetiyle eğitilmiş Whisper modelini (8-bit ONNX) transformers.js ile
+ * doğrudan telefonda çalıştırır. Model ve kütüphane uygulamanın kendi adresinden yüklenir
+ * (public/vendor ve public/models), ilk yüklemeden sonra tarayıcı önbelleğinde kalır.
+ */
+
+export const SAMPLE_RATE = 16000;
+
+type Asr = (audio: Float32Array, options: Record<string, unknown>) => Promise<{ text: string } | { text: string }[]>;
+
+export type LoadProgress = { loaded: number; total: number };
+
+let asrPromise: Promise<Asr> | null = null;
+const progressListeners = new Set<(p: LoadProgress) => void>();
+let lastProgress: LoadProgress | null = null;
+
+function baseUrl() {
+  // Expo web sürümü GitHub Pages'te /Ayet-Dinle-Bul/ altında yayınlanıyor.
+  const path = window.location.pathname;
+  return window.location.origin + path.slice(0, path.lastIndexOf('/') + 1);
+}
+
+/** Modeli bir kez yükler; sonraki çağrılar aynı modeli döndürür. */
+export function loadWhisper(onProgress?: (p: LoadProgress) => void): Promise<Asr> {
+  if (onProgress) {
+    progressListeners.add(onProgress);
+    if (lastProgress) onProgress(lastProgress);
+  }
+  if (asrPromise) return asrPromise;
+  asrPromise = (async () => {
+    const root = baseUrl();
+    // Metro'nun bu dosyayı paketlemeye çalışmaması için içe aktarmayı çalışma anında yapıyoruz.
+    const importUrl = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const tf = await importUrl(root + 'vendor/transformers.min.js');
+    tf.env.allowRemoteModels = false;
+    tf.env.allowLocalModels = true;
+    tf.env.localModelPath = root + 'models/';
+    tf.env.backends.onnx.wasm.wasmPaths = root + 'vendor/';
+    // GitHub Pages çok iş parçacığına izin vermediği için tek iş parçacığı kullanıyoruz.
+    tf.env.backends.onnx.wasm.numThreads = 1;
+
+    const files = new Map<string, LoadProgress>();
+    const asr = await tf.pipeline('automatic-speech-recognition', 'whisper-quran', {
+      dtype: 'q8',
+      device: 'wasm',
+      progress_callback: (e: { status: string; file?: string; loaded?: number; total?: number }) => {
+        if (e.status !== 'progress' || !e.file) return;
+        files.set(e.file, { loaded: e.loaded ?? 0, total: e.total ?? 0 });
+        let loaded = 0;
+        let total = 0;
+        for (const f of files.values()) {
+          loaded += f.loaded;
+          total += f.total;
+        }
+        lastProgress = { loaded, total };
+        progressListeners.forEach((l) => l({ loaded, total }));
+      },
+    });
+    return asr as Asr;
+  })();
+  asrPromise.then(
+    () => progressListeners.clear(),
+    () => {
+      asrPromise = null;
+      lastProgress = null;
+      progressListeners.clear();
+    },
+  );
+  return asrPromise;
+}
+
+export async function transcribe(asr: Asr, audio: Float32Array): Promise<string> {
+  const out = await asr(audio, { language: 'arabic', task: 'transcribe' });
+  return (Array.isArray(out) ? out[0] : out).text.trim();
+}
+
+/** Mikrofondan 16 kHz tek kanallı ses toplar. */
+export class MicRecorder {
+  private ctx: AudioContext | null = null;
+  private stream: MediaStream | null = null;
+  private node: ScriptProcessorNode | null = null;
+  private chunks: Float32Array[] = [];
+  private length = 0;
+
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+    });
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+    this.ctx = new Ctx();
+    await this.ctx.resume();
+    const source = this.ctx.createMediaStreamSource(this.stream);
+    this.node = this.ctx.createScriptProcessor(4096, 1, 1);
+    const rate = this.ctx.sampleRate;
+    this.node.onaudioprocess = (e) => {
+      const data = resample(e.inputBuffer.getChannelData(0), rate, SAMPLE_RATE);
+      this.chunks.push(data);
+      this.length += data.length;
+    };
+    source.connect(this.node);
+    // Bazı tarayıcılar işlemcinin çalışması için çıkışa bağlı olmasını istiyor (ses çalınmaz, çıkış sessiz).
+    const mute = this.ctx.createGain();
+    mute.gain.value = 0;
+    this.node.connect(mute);
+    mute.connect(this.ctx.destination);
+  }
+
+  /** Toplanan sesin uzunluğu (saniye) */
+  get seconds() {
+    return this.length / SAMPLE_RATE;
+  }
+
+  /** Son `seconds` saniyelik sesi döndürür. */
+  last(seconds: number): Float32Array {
+    const want = Math.min(this.length, Math.floor(seconds * SAMPLE_RATE));
+    const out = new Float32Array(want);
+    let pos = want;
+    for (let i = this.chunks.length - 1; i >= 0 && pos > 0; i--) {
+      const c = this.chunks[i];
+      const take = Math.min(pos, c.length);
+      out.set(c.subarray(c.length - take), pos - take);
+      pos -= take;
+    }
+    return out;
+  }
+
+  /** Son `seconds` saniyedeki ortalama ses seviyesi (0..1) */
+  level(seconds = 0.5): number {
+    const a = this.last(seconds);
+    if (!a.length) return 0;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += a[i] * a[i];
+    return Math.sqrt(sum / a.length);
+  }
+
+  stop() {
+    this.node?.disconnect();
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.ctx?.close();
+    this.node = null;
+    this.stream = null;
+    this.ctx = null;
+  }
+}
+
+function resample(input: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return new Float32Array(input);
+  // Basit ortalama alarak örnek sayısını düşürüyoruz (yüksek frekanslı gürültüyü de süzer).
+  const ratio = from / to;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const a = Math.floor(i * ratio);
+    const b = Math.max(a + 1, Math.min(input.length, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let k = a; k < b; k++) sum += input[k];
+    out[i] = sum / (b - a);
+  }
+  return out;
+}
