@@ -9,30 +9,46 @@ import { Match, QuranMatcher } from './quran/matcher';
 const CONFIDENT_SCORE = 0.8;
 const CONFIDENT_LETTERS = 18;
 /** Bu puanın altındaki eşleşmeler "bulunamadı" sayılır. */
-const MIN_SCORE = 0.55;
-/** En fazla bu kadar süre dinlenir. */
-const MAX_LISTEN_MS = 20000;
+export const MIN_SCORE = 0.5;
+/** Bu puanın altındaki sonuçlar "emin değilim" etiketiyle gösterilir. */
+export const SURE_SCORE = 0.7;
+/** En fazla bu kadar süre dinlenir. Yavaş (tertil) okumalarda bir ayet 30 saniyeyi geçebiliyor. */
+export const MAX_LISTEN_MS = 60000;
 
 export type ListenState =
   | { kind: 'idle' }
-  | { kind: 'listening'; heard: string; best?: Match }
+  | { kind: 'listening'; heard: string; best?: Match; startedAt: number }
   | { kind: 'found'; heard: string; matches: Match[] }
   | { kind: 'notFound'; heard: string }
   | { kind: 'error'; message: string };
 
 const ERROR_MESSAGES: Record<string, string> = {
   'not-allowed': 'Mikrofon veya konuşma tanıma izni verilmedi. Ayarlardan izin verip tekrar deneyin.',
-  'service-not-allowed': 'Bu cihazda konuşma tanıma kullanılamıyor.',
+  'service-not-allowed': 'Bu cihazda konuşma tanıma kullanılamıyor. iPhone\'da Ayarlar > Genel > Klavye > Dikte\'yi açın.',
   'language-not-supported': 'Bu cihaz Arapça konuşma tanımayı desteklemiyor.',
   network: 'İnternet bağlantısı gerekiyor. Bağlantınızı kontrol edin.',
   'audio-capture': 'Mikrofon açılamadı.',
 };
 
+function startRecognizer() {
+  ExpoSpeechRecognitionModule.start({
+    lang: 'ar-SA',
+    interimResults: true,
+    continuous: true,
+    maxAlternatives: 1,
+    addsPunctuation: false,
+    iosTaskHint: 'dictation',
+  });
+}
+
 export function useAyahListener(matcher: QuranMatcher | null) {
   const [state, setState] = useState<ListenState>({ kind: 'idle' });
+  /** Kesinleşmiş (artık değişmeyecek) duyulan yazı */
   const finalText = useRef('');
+  /** finalText + henüz kesinleşmemiş son parça */
   const heardText = useRef('');
-  const finished = useRef(false);
+  const finished = useRef(true);
+  const startedAt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const finish = useCallback(() => {
@@ -51,18 +67,30 @@ export function useAyahListener(matcher: QuranMatcher | null) {
     if (event.isFinal) finalText.current += ' ' + transcript;
     heardText.current = event.isFinal ? finalText.current : finalText.current + ' ' + transcript;
     const best = matcher?.find(heardText.current, 1)[0];
-    setState({ kind: 'listening', heard: heardText.current.trim(), best });
+    setState({ kind: 'listening', heard: heardText.current.trim(), best, startedAt: startedAt.current });
     const letters = heardText.current.replace(/\s/g, '').length;
     if (best && best.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS) finish();
   });
 
+  // Telefon/tarayıcı, okuyucu durakladığında (sessizlikte) tanımayı kendiliğinden kapatabiliyor.
+  // Süre dolmadıysa duyulanları saklayıp dinlemeye kaldığımız yerden devam ediyoruz.
   useSpeechRecognitionEvent('end', () => {
-    if (!finished.current) finish();
+    if (finished.current) return;
+    finalText.current = heardText.current;
+    if (Date.now() - startedAt.current < MAX_LISTEN_MS - 1000) {
+      try {
+        startRecognizer();
+        return;
+      } catch {
+        // yeniden başlatılamadıysa duyulanlarla aramaya geç
+      }
+    }
+    finish();
   });
 
   useSpeechRecognitionEvent('error', (event) => {
     if (finished.current) return;
-    // "no-speech": hiçbir şey duyulmadı. Diğer hatalar için açıklama gösteriyoruz.
+    // "no-speech": bir süre ses duyulmadı; ardından gelen "end" ile dinlemeye devam ediyoruz.
     if (event.error === 'no-speech' || event.error === 'aborted') return;
     finished.current = true;
     if (timer.current) clearTimeout(timer.current);
@@ -82,15 +110,9 @@ export function useAyahListener(matcher: QuranMatcher | null) {
     finalText.current = '';
     heardText.current = '';
     finished.current = false;
-    setState({ kind: 'listening', heard: '' });
-    ExpoSpeechRecognitionModule.start({
-      lang: 'ar-SA',
-      interimResults: true,
-      continuous: true,
-      maxAlternatives: 1,
-      addsPunctuation: false,
-      iosTaskHint: 'dictation',
-    });
+    startedAt.current = Date.now();
+    setState({ kind: 'listening', heard: '', startedAt: startedAt.current });
+    startRecognizer();
     timer.current = setTimeout(finish, MAX_LISTEN_MS);
   }, [finish]);
 

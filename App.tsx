@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { QuranData, QuranMatcher, Match } from './src/quran/matcher';
-import { useAyahListener } from './src/useAyahListener';
+import { MAX_LISTEN_MS, SURE_SCORE, useAyahListener } from './src/useAyahListener';
 
 const COLORS = {
   bg: '#0E2A22',
@@ -47,7 +47,10 @@ export default function App() {
         <Text style={styles.subtitle}>Okunan ayeti dinler, sure ve ayet numarasını bulur</Text>
 
         {state.kind === 'found' ? (
-          <Results matches={state.matches} matcher={matcher!} />
+          <>
+            <Results matches={state.matches} matcher={matcher!} />
+            <Heard text={state.heard} />
+          </>
         ) : (
           <View style={styles.center}>
             <ListenButton
@@ -117,15 +120,20 @@ function StatusText({ state, ready }: { state: ReturnType<typeof useAyahListener
     case 'listening':
       return (
         <View style={styles.center}>
-          <Text style={styles.status}>Dinleniyor…</Text>
-          {!!state.heard && <Text style={styles.heard}>{state.heard}</Text>}
+          <Text style={styles.status}>
+            Dinleniyor… <Elapsed since={state.startedAt} /> / {MAX_LISTEN_MS / 1000} sn
+          </Text>
+          <Text style={styles.hint}>Ayet bitince "Durdur"a basabilirsiniz.</Text>
+          <Heard text={state.heard} />
         </View>
       );
     case 'notFound':
       return (
         <View style={styles.center}>
-          <Text style={styles.status}>Ayet bulunamadı. Biraz daha uzun dinleyerek tekrar deneyin.</Text>
-          {!!state.heard && <Text style={styles.heard}>{state.heard}</Text>}
+          <Text style={styles.status}>
+            {state.heard ? 'Ayet bulunamadı. Tekrar deneyin.' : 'Hiç ses duyulmadı. Telefonu sese yaklaştırıp tekrar deneyin.'}
+          </Text>
+          <Heard text={state.heard} />
         </View>
       );
     case 'error':
@@ -137,6 +145,26 @@ function StatusText({ state, ready }: { state: ReturnType<typeof useAyahListener
 
 function toArabicDigits(n: number) {
   return String(n).replace(/[0-9]/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+}
+
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, []);
+  return <>{Math.floor((now - since) / 1000)}</>;
+}
+
+/** Telefonun duyduğu yazı. Neden bulunamadığını anlamak için gösteriyoruz. */
+function Heard({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <View style={styles.heardBox}>
+      <Text style={styles.heardLabel}>Telefonun duyduğu:</Text>
+      <Text style={styles.heard}>{text}</Text>
+    </View>
+  );
 }
 
 function ayahLabel(m: Match) {
@@ -165,6 +193,9 @@ function Results({ matches, matcher }: { matches: Match[]; matcher: QuranMatcher
         <Text style={styles.meta}>
           {best.surah}. sure · benzerlik %{Math.round(best.score * 100)}
         </Text>
+        {best.score < SURE_SCORE && (
+          <Text style={styles.unsure}>Emin değilim, en yakın tahmin bu. Daha uzun dinleyerek tekrar deneyebilirsiniz.</Text>
+        )}
         {rows.map((row) => (
           <View key={row[1]} style={styles.ayahBlock}>
             <Text style={styles.arabic}>
@@ -212,7 +243,11 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: COLORS.bg, fontSize: 30, fontWeight: '700' },
   status: { color: COLORS.text, fontSize: 16, textAlign: 'center', marginTop: 8, lineHeight: 22 },
-  heard: { color: COLORS.muted, fontSize: 20, textAlign: 'center', marginTop: 16, writingDirection: 'rtl' },
+  hint: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 6 },
+  heardBox: { marginTop: 20, alignSelf: 'stretch' },
+  heardLabel: { color: COLORS.muted, fontSize: 13, textAlign: 'center' },
+  heard: { color: COLORS.text, fontSize: 20, textAlign: 'center', marginTop: 6, writingDirection: 'rtl', lineHeight: 34 },
+  unsure: { color: '#F2C98A', fontSize: 14, textAlign: 'center', marginBottom: 8 },
   card: { backgroundColor: COLORS.card, borderRadius: 20, padding: 20 },
   surahAr: { color: COLORS.accent, fontSize: 28, textAlign: 'center' },
   surahTr: { color: COLORS.text, fontSize: 24, fontWeight: '700', textAlign: 'center', marginTop: 8 },

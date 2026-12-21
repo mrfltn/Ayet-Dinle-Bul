@@ -32,7 +32,11 @@ export function normalizeArabic(text: string): string {
   return out.replace(/ +/g, ' ').trim();
 }
 
-/** Boşlukları da atar: ses tanıma kelimeleri bazen yanlış böler veya birleştirir. */
+/**
+ * Boşlukları da atar: ses tanıma kelimeleri bazen yanlış böler veya birleştirir.
+ * Art arda gelen aynı harfleri teke indirir: uzatılarak (med ile) okunan yerlerde
+ * ses tanıma "الرحماااان" gibi tekrarlı harfler yazabiliyor.
+ */
 export function compactArabic(text: string): string {
-  return normalizeArabic(text).replace(/ /g, '');
+  return normalizeArabic(text).replace(/ /g, '').replace(/(.)\1+/g, '$1');
 }
