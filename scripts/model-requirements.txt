@@ -1,6 +1,6 @@
 torch
-transformers
-optimum[onnxruntime]
-optimum-onnx
+transformers==4.57.*
+optimum==2.1.*
+optimum-onnx[onnxruntime]==0.1.0
 onnx
 onnxruntime
