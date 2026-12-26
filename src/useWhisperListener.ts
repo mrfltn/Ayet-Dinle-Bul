@@ -91,7 +91,9 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
               const ambiguous = !!second && second.score >= m.score - 0.1;
               const cand = { match: m, heard: text, letters, ambiguous };
               if (better(best, cand)) best = cand;
-              if (m.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS && !ambiguous) {
+              // Kısa da olsa Kuran'da tek bir yere çok net uyuyorsa beklemeden gösteriyoruz.
+              const clearlyUnique = m.score >= 0.85 && letters >= 12 && (!second || second.score <= m.score - 0.2);
+              if ((m.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS && !ambiguous) || clearlyUnique) {
                 best = cand;
                 setState({ kind: 'listening', heard: text, best: m, startedAt });
                 break;

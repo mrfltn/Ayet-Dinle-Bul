@@ -67,7 +67,7 @@ export default function App() {
               disabled={!matcher || state.kind === 'loading'}
               onPress={state.kind === 'listening' ? stop : start}
             />
-            <StatusText state={state} ready={!!matcher} />
+            <StatusText state={state} ready={!!matcher} matcher={matcher} />
           </View>
         )}
 
@@ -123,7 +123,7 @@ function ListenButton(props: { listening: boolean; retry: boolean; disabled: boo
   );
 }
 
-function StatusText({ state, ready }: { state: ListenState; ready: boolean }) {
+function StatusText({ state, ready, matcher }: { state: ListenState; ready: boolean; matcher: QuranMatcher | null }) {
   if (!ready) return <Text style={styles.status}>Hazırlanıyor…</Text>;
   switch (state.kind) {
     case 'loading':
@@ -131,7 +131,7 @@ function StatusText({ state, ready }: { state: ListenState; ready: boolean }) {
         <Text style={styles.status}>
           Yapay zekâ modeli indiriliyor… %{Math.round(state.progress * 100)}
           {'\n'}
-          <Text style={styles.hint}>Sadece ilk seferde iner (yaklaşık 110 MB, Wi-Fi önerilir).</Text>
+          <Text style={styles.hint}>Sadece ilk seferde iner (yaklaşık 70 MB, Wi-Fi önerilir).</Text>
         </Text>
       );
     case 'idle':
@@ -140,7 +140,17 @@ function StatusText({ state, ready }: { state: ListenState; ready: boolean }) {
       return (
         <View style={styles.center}>
           <ListeningPhase since={state.startedAt} />
-          <Text style={styles.hint}>Ayet bitince "Durdur"a basabilirsiniz.</Text>
+          {state.best && matcher && state.best.score >= 0.6 ? (
+            // Dinleme sürerken o ana kadarki en iyi tahmini gösteriyoruz.
+            <View style={styles.guess}>
+              <Text style={styles.guessLabel}>Şu an en yakın tahmin</Text>
+              <Text style={styles.guessText}>
+                {matcher.surahName(state.best.surah).tr} Suresi, {ayahLabel(state.best)}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.hint}>Ayet bitince "Durdur"a basabilirsiniz.</Text>
+          )}
           <Heard text={state.heard} />
         </View>
       );
@@ -278,6 +288,9 @@ const styles = StyleSheet.create({
   },
   buttonText: { color: COLORS.bg, fontSize: 30, fontWeight: '700' },
   status: { color: COLORS.text, fontSize: 16, textAlign: 'center', marginTop: 8, lineHeight: 22 },
+  guess: { marginTop: 14, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 14, backgroundColor: COLORS.card },
+  guessLabel: { color: COLORS.muted, fontSize: 12, textAlign: 'center' },
+  guessText: { color: COLORS.text, fontSize: 18, fontWeight: '600', textAlign: 'center', marginTop: 2 },
   phase: { color: COLORS.accent, fontSize: 20, fontWeight: '600', textAlign: 'center', marginTop: 8 },
   hint: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 6 },
   heardBox: { marginTop: 20, alignSelf: 'stretch' },

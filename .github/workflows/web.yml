@@ -33,6 +33,11 @@ jobs:
         run: |
           node scripts/copy-vendor.mjs
           mkdir -p public/models
+          # Küçük ve hızlı model (varsayılan)
+          gh release download model-tiny-v1 --repo "${{ github.repository }}" --pattern whisper-quran.tar.gz --dir /tmp/tiny
+          tar -xzf /tmp/tiny/whisper-quran.tar.gz -C /tmp/tiny
+          mv /tmp/tiny/whisper-quran public/models/whisper-quran-tiny
+          # Büyük model (?model=base ile denenebilir)
           gh release download model-base-v1 --repo "${{ github.repository }}" --pattern whisper-quran.tar.gz --dir /tmp
           tar -xzf /tmp/whisper-quran.tar.gz -C public/models
           du -sh public/models/*

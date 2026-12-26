@@ -10,6 +10,16 @@ import { Chunk, collectVoiced, rms, voicedSeconds } from './voiced';
 
 export const SAMPLE_RATE = 16000;
 
+/**
+ * Kullanılan model klasörü (public/models altında). "tiny" modeli "base"in yarısı boyutunda ve
+ * yaklaşık 3 kat hızlı; denediğimiz hafız kayıtlarında aynı sonuçları verdi.
+ * Adres çubuğuna ?model=base eklenerek büyük model denenebilir.
+ */
+function modelId() {
+  const q = new URLSearchParams(window.location.search).get('model');
+  return q === 'base' ? 'whisper-quran' : 'whisper-quran-tiny';
+}
+
 type Asr = (audio: Float32Array, options: Record<string, unknown>) => Promise<{ text: string } | { text: string }[]>;
 
 export type LoadProgress = { loaded: number; total: number };
@@ -48,7 +58,7 @@ export function loadWhisper(onProgress?: (p: LoadProgress) => void): Promise<Asr
     tf.env.backends.onnx.wasm.proxy = true;
 
     const files = new Map<string, LoadProgress>();
-    const asr = await tf.pipeline('automatic-speech-recognition', 'whisper-quran', {
+    const asr = await tf.pipeline('automatic-speech-recognition', modelId(), {
       dtype: 'q8',
       device: 'wasm',
       progress_callback: (e: { status: string; file?: string; loaded?: number; total?: number }) => {
@@ -78,8 +88,11 @@ export function loadWhisper(onProgress?: (p: LoadProgress) => void): Promise<Asr
 }
 
 export async function transcribe(asr: Asr, audio: Float32Array): Promise<string> {
+  const t = performance.now();
   const out = await asr(audio, { language: 'arabic', task: 'transcribe' });
-  return (Array.isArray(out) ? out[0] : out).text.trim();
+  const text = (Array.isArray(out) ? out[0] : out).text.trim();
+  console.info(`[ayet] ${(audio.length / SAMPLE_RATE).toFixed(1)} sn ses, tanıma ${Math.round(performance.now() - t)} ms: ${text}`);
+  return text;
 }
 
 /** Mikrofondan 16 kHz tek kanallı ses toplar. */
