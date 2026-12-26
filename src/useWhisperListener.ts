@@ -3,14 +3,12 @@ import { Match, QuranMatcher } from './quran/matcher';
 import { ListenState, MAX_LISTEN_MS, MIN_SCORE } from './useAyahListener';
 import { loadWhisper, MicRecorder, transcribe } from './engines/whisperWeb';
 
-/** Bu kadar ses toplanmadan ilk tanıma denenmez (saniye). */
-const FIRST_WINDOW_S = 5;
+/** Bu kadar sesli (okunan) kısım toplanmadan ilk tanıma denenmez (saniye). */
+const FIRST_WINDOW_S = 3;
 /** Her tanımada en fazla son kaç saniyelik ses kullanılır (Whisper en fazla 30 sn işler). */
 const WINDOW_S = 28;
-/** İki tanıma arasında en az bu kadar yeni ses birikmeli (saniye). */
-const STEP_S = 3;
-/** Bundan sessiz pencereler atlanır (Whisper sessizlikte uydurabiliyor). */
-const SILENCE_LEVEL = 0.004;
+/** İki tanıma arasında en az bu kadar yeni sesli kısım birikmeli (saniye). */
+const STEP_S = 2.5;
 const CONFIDENT_SCORE = 0.75;
 const CONFIDENT_LETTERS = 18;
 
@@ -67,19 +65,21 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
 
     let best: Best | null = null;
     let lastHeard = '';
-    let processedAt = 0;
+    // Sessiz aralar sayılmaz: sadece okunan kısımların süresine bakıyoruz.
+    let processedVoiced = 0;
     try {
       while (alive()) {
         const timeUp = Date.now() - startedAt >= MAX_LISTEN_MS;
         const finalPass = stopRequested.current || timeUp;
-        const ready = rec.seconds >= FIRST_WINDOW_S && rec.seconds - processedAt >= STEP_S;
+        const voiced = rec.voicedSeconds();
+        const ready = voiced >= FIRST_WINDOW_S && voiced - processedVoiced >= STEP_S;
         if (!finalPass && !ready) {
-          await sleep(250);
+          await sleep(300);
           continue;
         }
-        if (rec.seconds - processedAt >= 1 && rec.level(Math.min(WINDOW_S, rec.seconds)) > SILENCE_LEVEL) {
-          processedAt = rec.seconds;
-          const text = await transcribe(asr, rec.last(WINDOW_S));
+        if (voiced - processedVoiced >= 0.5) {
+          processedVoiced = voiced;
+          const text = await transcribe(asr, rec.voiced(WINDOW_S));
           if (!alive()) return;
           if (text) {
             lastHeard = text;
@@ -99,8 +99,6 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
             }
             setState({ kind: 'listening', heard: text, best: best?.match, startedAt });
           }
-        } else {
-          processedAt = rec.seconds;
         }
         if (finalPass) break;
       }

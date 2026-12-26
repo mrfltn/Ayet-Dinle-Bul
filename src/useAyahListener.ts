@@ -12,8 +12,8 @@ const CONFIDENT_LETTERS = 18;
 export const MIN_SCORE = 0.5;
 /** Bu puanın altındaki sonuçlar "emin değilim" etiketiyle gösterilir. */
 export const SURE_SCORE = 0.7;
-/** En fazla bu kadar süre dinlenir. Yavaş (tertil) okumalarda bir ayet 30 saniyeyi geçebiliyor. */
-export const MAX_LISTEN_MS = 60000;
+/** En fazla bu kadar süre dinlenir. Camide kelimeler arası 10-15 sn olabildiği için 2 dakika. */
+export const MAX_LISTEN_MS = 120000;
 
 export type ListenState =
   | { kind: 'idle' }

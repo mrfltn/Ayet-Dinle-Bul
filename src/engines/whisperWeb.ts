@@ -6,6 +6,8 @@
  * (public/vendor ve public/models), ilk yüklemeden sonra tarayıcı önbelleğinde kalır.
  */
 
+import { Chunk, collectVoiced, rms, voicedSeconds } from './voiced';
+
 export const SAMPLE_RATE = 16000;
 
 type Asr = (audio: Float32Array, options: Record<string, unknown>) => Promise<{ text: string } | { text: string }[]>;
@@ -103,7 +105,7 @@ export class MicRecorder {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private node: AudioNode | null = null;
-  private chunks: Float32Array[] = [];
+  private chunks: Chunk[] = [];
   private length = 0;
 
   async start() {
@@ -117,7 +119,7 @@ export class MicRecorder {
     const rate = this.ctx.sampleRate;
     const onData = (input: Float32Array) => {
       const data = resample(input, rate, SAMPLE_RATE);
-      this.chunks.push(data);
+      this.chunks.push({ data, rms: rms(data) });
       this.length += data.length;
     };
 
@@ -155,12 +157,22 @@ export class MicRecorder {
     const out = new Float32Array(want);
     let pos = want;
     for (let i = this.chunks.length - 1; i >= 0 && pos > 0; i--) {
-      const c = this.chunks[i];
+      const c = this.chunks[i].data;
       const take = Math.min(pos, c.length);
       out.set(c.subarray(c.length - take), pos - take);
       pos -= take;
     }
     return out;
+  }
+
+  /** Şimdiye kadar duyulan sesli (okunan) kısımların toplam süresi (saniye) */
+  voicedSeconds(): number {
+    return voicedSeconds(this.chunks, SAMPLE_RATE);
+  }
+
+  /** Sessiz aralar atılmış, en yeni sesli kısımlardan oluşan en fazla `seconds` saniyelik ses */
+  voiced(seconds: number): Float32Array {
+    return collectVoiced(this.chunks, seconds, SAMPLE_RATE);
   }
 
   /** Son `seconds` saniyedeki ortalama ses seviyesi (0..1) */
