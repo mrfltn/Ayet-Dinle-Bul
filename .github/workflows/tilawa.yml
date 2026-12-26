@@ -1,0 +1,29 @@
+# Tilawa v6 modellerini (MIT lisanslı) tilawa.dev'den indirip "tilawa-v6" Release'ine koyar.
+# Böylece web sürümü modelleri kendi adresinden (GitHub Pages) sunar.
+name: Tilawa modellerini hazırla
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Modelleri indir ve doğrula
+        run: |
+          mkdir -p t && cd t
+          curl -sSfL https://tilawa.dev/v6/models/tilawa-v6-lite-int8/2/model.onnx -o model.onnx
+          curl -sSfL https://tilawa.dev/v6/models/tilawa-v6-verifier-int8/2/verifier.onnx -o verifier.onnx
+          curl -sSfL https://tilawa.dev/v6/manifest.json -o manifest.json || true
+          sha256sum model.onnx verifier.onnx
+          echo "fa3afec750979740f4477cee9837f9fbe07290eea239e11743baddb06f19d8a0  model.onnx" | sha256sum -c
+          ls -la
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd t
+          gh release delete tilawa-v6 --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create tilawa-v6 model.onnx verifier.onnx manifest.json --repo "${{ github.repository }}" --title tilawa-v6 --notes "Tilawa v6 Lite modelleri (MIT, github.com/yazinsai/tilawa)"
