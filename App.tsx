@@ -14,10 +14,22 @@ import { StatusBar } from 'expo-status-bar';
 import { QuranData, QuranMatcher, Match } from './src/quran/matcher';
 import { ListenState, MAX_LISTEN_MS, SURE_SCORE, useAyahListener } from './src/useAyahListener';
 import { useWhisperListener } from './src/useWhisperListener';
+import { useTilawaListener } from './src/useTilawaListener';
 import { FollowView } from './src/FollowView';
 
-// Web sürümünde Kuran'a özel yapay zekâ modeli, iPhone uygulamasında (şimdilik) telefonun dikte özelliği.
-const useListener = Platform.OS === 'web' ? useWhisperListener : useAyahListener;
+/**
+ * Web sürümü: ayeti bulma ve takip Tilawa ile. Tilawa yüklenemezse (ya da adrese ?engine=whisper
+ * eklenirse) eski yöntem: Whisper ile bulma.
+ */
+function useWebListener(matcher: QuranMatcher | null) {
+  const tilawa = useTilawaListener(matcher);
+  const whisper = useWhisperListener(matcher);
+  const forceWhisper = new URLSearchParams(window.location.search).get('engine') === 'whisper';
+  return forceWhisper || tilawa.failed ? whisper : tilawa;
+}
+
+// iPhone uygulamasında (şimdilik) telefonun dikte özelliği.
+const useListener = Platform.OS === 'web' ? useWebListener : useAyahListener;
 
 const COLORS = {
   bg: '#EEEEEE',

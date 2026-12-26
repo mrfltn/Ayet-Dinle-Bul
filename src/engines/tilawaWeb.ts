@@ -27,6 +27,8 @@ export type TilawaEngine = {
 };
 
 let enginePromise: Promise<TilawaEngine> | null = null;
+const progressListeners = new Set<(fraction: number) => void>();
+let lastFraction = 0;
 
 function baseUrl() {
   const path = window.location.pathname;
@@ -34,7 +36,11 @@ function baseUrl() {
 }
 
 /** Tilawa'yı bir kez yükler; sonraki çağrılar aynısını döndürür. */
-export function loadTilawa(): Promise<TilawaEngine> {
+export function loadTilawa(onProgress?: (fraction: number) => void): Promise<TilawaEngine> {
+  if (onProgress) {
+    progressListeners.add(onProgress);
+    onProgress(lastFraction);
+  }
   if (enginePromise) return enginePromise;
   enginePromise = (async () => {
     const root = baseUrl();
@@ -53,7 +59,16 @@ export function loadTilawa(): Promise<TilawaEngine> {
       reference,
       wasmPaths: assetBase + 'ort/',
       telemetry: false,
+      onProgress: (p: { stage: string; fraction: number }) => {
+        // İndirmenin çoğu model dosyaları; referans zaten yüklü.
+        if (p.stage !== 'model') return;
+        lastFraction = p.fraction;
+        progressListeners.forEach((l) => l(p.fraction));
+      },
     });
+    lastFraction = 1;
+    progressListeners.forEach((l) => l(1));
+    progressListeners.clear();
     const dict: string[][] = reference.dict;
     // Bazı küçük tecvid işaretleri (ör. iklab mimi ۭ) birçok telefon yazı tipinde yok ve kutu olarak görünüyor;
     // kelimeyi değiştirmedikleri için ekranda göstermiyoruz.
