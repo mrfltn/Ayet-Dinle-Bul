@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "Ayet Bul",
+    "name": "Kuran Takip",
     "slug": "ayet-bul",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#0E2A22",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#EEEEEE",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ayetbul.app",
@@ -17,7 +17,7 @@
     "android": {
       "package": "com.ayetbul.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0E2A22",
+        "backgroundColor": "#EEEEEE",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -26,7 +26,7 @@
     },
     "web": {
       "favicon": "./assets/favicon.png",
-      "name": "Ayet Bul",
+      "name": "Kuran Takip",
       "lang": "tr"
     },
     "plugins": [

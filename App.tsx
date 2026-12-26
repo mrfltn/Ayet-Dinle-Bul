@@ -19,11 +19,15 @@ import { useWhisperListener } from './src/useWhisperListener';
 const useListener = Platform.OS === 'web' ? useWhisperListener : useAyahListener;
 
 const COLORS = {
-  bg: '#0E2A22',
-  card: '#163A30',
-  accent: '#D9B45A',
-  text: '#F3EFE4',
-  muted: '#A9B8AF',
+  bg: '#EEEEEE',
+  card: '#FFFFFF',
+  accent: '#0048FF',
+  text: '#0048FF',
+  /** İkincil yazılar: aynı mavinin açık tonu */
+  muted: '#5A82FF',
+  /** Buton üzerindeki yazı */
+  onAccent: '#FFFFFF',
+  line: '#D6E0FF',
 };
 
 function useMatcher() {
@@ -49,9 +53,9 @@ export default function App() {
 
   return (
     <View style={styles.container}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>Ayet Bul</Text>
+        <Text style={styles.title}>Kuran Takip</Text>
         <Text style={styles.subtitle}>Okunan ayeti dinler, sure ve ayet numarasını bulur</Text>
 
         {state.kind === 'found' ? (
@@ -118,7 +122,7 @@ function ListenButton(props: { listening: boolean; retry: boolean; disabled: boo
         style={({ pressed }) => [styles.button, (pressed || props.disabled) && { opacity: 0.7 }]}
       >
         {props.disabled ? (
-          <ActivityIndicator color={COLORS.bg} />
+          <ActivityIndicator color={COLORS.onAccent} />
         ) : (
           <Text style={[styles.buttonText, props.retry && { fontSize: 24, textAlign: 'center' }]}>
             {props.listening ? 'Durdur' : props.retry ? 'Tekrar\ndinle' : 'Dinle'}
@@ -179,7 +183,7 @@ function StatusText({ state, ready, matcher, onAccept }: { state: ListenState; r
         </View>
       );
     case 'error':
-      return <Text style={[styles.status, { color: '#F2A08A' }]}>{state.message}</Text>;
+      return <Text style={[styles.status, { color: '#D93025' }]}>{state.message}</Text>;
     default:
       return null;
   }
@@ -294,33 +298,33 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.accent,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.3,
+    shadowColor: COLORS.accent,
+    shadowOpacity: 0.25,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 6 },
   },
-  buttonText: { color: COLORS.bg, fontSize: 30, fontWeight: '700' },
+  buttonText: { color: COLORS.onAccent, fontSize: 30, fontWeight: '700' },
   status: { color: COLORS.text, fontSize: 16, textAlign: 'center', marginTop: 8, lineHeight: 22 },
-  guess: { marginTop: 14, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 14, backgroundColor: COLORS.card },
+  guess: { marginTop: 14, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 14, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.line },
   guessLabel: { color: COLORS.muted, fontSize: 12, textAlign: 'center' },
   guessAction: { color: COLORS.accent, fontSize: 13, textAlign: 'center', marginTop: 6 },
   guessText: { color: COLORS.text, fontSize: 18, fontWeight: '600', textAlign: 'center', marginTop: 2 },
   footer: { flexGrow: 1, justifyContent: 'flex-end', paddingTop: 32 },
-  tip: { color: COLORS.text, opacity: 0.45, fontSize: 13, textAlign: 'center' },
+  tip: { color: COLORS.text, opacity: 0.5, fontSize: 13, textAlign: 'center' },
   phase: { color: COLORS.accent, fontSize: 20, fontWeight: '600', textAlign: 'center', marginTop: 8 },
   hint: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 6 },
   heardBox: { marginTop: 20, alignSelf: 'stretch' },
   heardLabel: { color: COLORS.muted, fontSize: 13, textAlign: 'center' },
   heard: { color: COLORS.text, fontSize: 20, textAlign: 'center', marginTop: 6, writingDirection: 'rtl', lineHeight: 34 },
-  unsure: { color: '#F2C98A', fontSize: 14, textAlign: 'center', marginBottom: 8 },
-  card: { backgroundColor: COLORS.card, borderRadius: 20, padding: 20 },
+  unsure: { color: '#B26A00', fontSize: 14, textAlign: 'center', marginBottom: 8 },
+  card: { backgroundColor: COLORS.card, borderRadius: 20, padding: 20, borderWidth: 1, borderColor: COLORS.line },
   surahAr: { color: COLORS.accent, fontSize: 28, textAlign: 'center' },
   surahTr: { color: COLORS.text, fontSize: 24, fontWeight: '700', textAlign: 'center', marginTop: 8 },
   meta: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 4, marginBottom: 12 },
-  ayahBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#2E5547', paddingTop: 14, marginTop: 10 },
+  ayahBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLORS.line, paddingTop: 14, marginTop: 10 },
   arabic: { color: COLORS.text, fontSize: 26, lineHeight: 48, textAlign: 'right', writingDirection: 'rtl' },
   meal: { color: COLORS.muted, fontSize: 16, lineHeight: 23, marginTop: 10 },
-  source: { color: '#6F8579', fontSize: 12, marginTop: 14, textAlign: 'right' },
+  source: { color: COLORS.muted, fontSize: 12, marginTop: 14, textAlign: 'right' },
   others: { marginTop: 20 },
   othersTitle: { color: COLORS.muted, fontSize: 14, marginBottom: 6 },
   otherItem: { color: COLORS.text, fontSize: 15, marginBottom: 4 },

@@ -1,4 +1,4 @@
-# Ayet Bul
+# Kuran Takip
 
 Okunan Kuran-ı Kerim ayetini dinleyip hangi sure ve kaçıncı ayet olduğunu bulan iPhone uygulaması.
 
