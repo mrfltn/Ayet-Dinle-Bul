@@ -94,7 +94,7 @@ export class QuranMatcher {
    * Canlı takip için: duyulan yazının, [fromIdx, toIdx] ayetleri arasında nerede bittiğini bulur.
    * Dönen `index` okuyucunun şu an bulunduğu ayet, `word` o ayette okunan son kelime.
    */
-  locate(heard: string, fromIdx: number, toIdx: number): { index: number; word: number; score: number } | null {
+  locate(heard: string, fromIdx: number, toIdx: number): { index: number; word: number; letter: number; score: number } | null {
     const query = compactArabic(heard);
     if (query.length < 6) return null;
     fromIdx = Math.max(0, fromIdx);
@@ -102,12 +102,23 @@ export class QuranMatcher {
     const al = alignInside(query, this.corpus, this.ayahStart[fromIdx], this.ayahStart[toIdx + 1]);
     const score = 1 - al.distance / query.length;
     const last = Math.max(al.start, al.end - 1);
-    const index = this.letterAyah[last];
-    const inAyah = last - this.ayahStart[index];
+    return { ...this.positionAt(last), letter: last, score };
+  }
+
+  /** Kuran'daki harf sırasından (boşluksuz metinde) ayet ve kelimeyi bulur. */
+  positionAt(letter: number): { index: number; word: number } {
+    const pos = Math.max(0, Math.min(this.corpus.length - 1, Math.floor(letter)));
+    const index = this.letterAyah[pos];
+    const inAyah = pos - this.ayahStart[index];
     const ends = this.wordEnds(index);
     let word = ends.findIndex((e) => inAyah < e);
     if (word < 0) word = ends.length - 1;
-    return { index, word, score };
+    return { index, word };
+  }
+
+  /** Ayetin ilk harfinin Kuran'daki sırası */
+  ayahLetter(index: number): number {
+    return this.ayahStart[index];
   }
 
   /** Ayetteki her kelimenin bittiği harf sırası (boşluksuz, sadeleştirilmiş metinde) */

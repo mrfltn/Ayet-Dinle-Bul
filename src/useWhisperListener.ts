@@ -21,13 +21,19 @@ const FOLLOW_STEP_S = 2;
 const FOLLOW_SCORE = 0.6;
 /** Takipte bu kadar tur üst üste yer bulunamazsa okuyucu başka yere geçmiş olabilir */
 const FOLLOW_MISSES = 3;
+/** Başlangıçta varsayılan okuma hızı (boşluksuz harf / sesli saniye); takipte öğrenilir */
+const DEFAULT_RATE = 6;
+/** Son tanımadan sonra en fazla bu kadar sesli saniye tahminle ilerlenir */
+const MAX_AHEAD_S = 10;
+/** Tahmin bu kadar harften az gerideyse üçgen geri gitmez, bekler */
+const BACKSTEP_LETTERS = 10;
 /** Takip en fazla bu kadar sürer (pil için) */
 const FOLLOW_MAX_MS = 45 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** ties: aynı puanla uyan diğer ayetler (aynı cümle Kuran'da birden fazla yerde geçiyorsa) */
-type Best = { match: Match; heard: string; letters: number; ambiguous: boolean; ties: Match[] };
+type Best = { match: Match; heard: string; letters: number; ambiguous: boolean; ties: Match[]; voicedAt: number };
 
 function better(a: Best | null, b: Best) {
   if (!a) return true;
@@ -56,14 +62,46 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
   const follow = useCallback(
     async (rec: MicRecorder, asr: Awaited<ReturnType<typeof loadWhisper>>, best: Best, alive: () => boolean) => {
       if (!matcher) return;
+      /*
+       * Zamanlama: Yapay zekâ sesi birkaç saniye geç yazıya döker. Bu yüzden üçgen tanımayı beklemez:
+       * - Her tanıma sonucu, o sesin kaydedildiği anda okuyucunun nerede olduğunu söyler (çapa).
+       * - O andan beri ne kadar SESLİ süre geçtiyse, okuyucunun hızıyla çarpıp ileri tahmin ederiz.
+       *   Okuyucu durunca sesli süre artmaz, üçgen de durur.
+       * - Yeni tanıma geldikçe çapa ve okuma hızı düzeltilir.
+       */
       let index = matcher.indexOf(best.match.surah, best.match.ayahEnd);
       const first = matcher.locate(best.heard, index - 2, index + 2);
-      let word = first && first.score >= FOLLOW_SCORE ? first.word : 0;
-      if (first && first.score >= FOLLOW_SCORE) index = first.index;
+      let anchor = {
+        letter: first && first.score >= FOLLOW_SCORE ? first.letter : matcher.ayahLetter(index),
+        voiced: best.voicedAt,
+        index: first && first.score >= FOLLOW_SCORE ? first.index : index,
+      };
+      let rate = DEFAULT_RATE;
+      let rateSamples = 0;
+      let shown = anchor.letter;
       let heard = best.heard;
       let misses = 0;
       let lost = false;
-      setState({ kind: 'following', index, word, heard, lost });
+
+      let lastLogged = -1;
+      const publish = () => {
+        const voicedNow = rec.voicedSeconds();
+        const ahead = Math.min(MAX_AHEAD_S, Math.max(0, voicedNow - anchor.voiced));
+        // Çapanın en fazla 3 ayet ötesine kadar tahmin ediyoruz.
+        const limit = matcher.ayahLetter(Math.min(matcher.ayahTotal, anchor.index + 3)) - 1;
+        const est = Math.min(limit, anchor.letter + (lost ? 0 : rate * ahead));
+        if (est >= shown || shown - est > BACKSTEP_LETTERS) shown = est;
+        const pos = matcher.positionAt(shown);
+        if (pos.index !== lastLogged) {
+          lastLogged = pos.index;
+          console.debug('[takip] ayet', matcher.rowAt(pos.index)[1], performance.now());
+        }
+        setState({ kind: 'following', index: pos.index, word: pos.word, heard, lost });
+      };
+      publish();
+      const ticker = setInterval(() => {
+        if (alive() && !stopRequested.current) publish();
+      }, 200);
 
       const startedAt = Date.now();
       let processedVoiced = rec.voicedSeconds();
@@ -71,19 +109,28 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
         while (alive() && !stopRequested.current && Date.now() - startedAt < FOLLOW_MAX_MS) {
           const voiced = rec.voicedSeconds();
           if (voiced - processedVoiced < FOLLOW_STEP_S) {
-            await sleep(300);
+            await sleep(200);
             continue;
           }
           processedVoiced = voiced;
+          const voicedAt = voiced;
           const text = await transcribe(asr, rec.voiced(FOLLOW_WINDOW_S));
           if (!alive() || stopRequested.current) break;
           if (!text) continue;
           heard = text;
-          const r = matcher.locate(text, index - 2, index + 6);
+          const cur = matcher.positionAt(shown).index;
+          const r = matcher.locate(text, cur - 3, cur + 6);
           // Geri gitmeyi en fazla bir ayetle sınırlıyoruz (okuyucu bazen bir öncekini tekrar eder).
-          if (r && r.score >= FOLLOW_SCORE && r.index >= index - 1) {
-            if (r.index !== index || r.word >= word || r.index < index) word = r.word;
-            index = r.index;
+          if (r && r.score >= FOLLOW_SCORE && r.index >= cur - 1) {
+            // Okuma hızını iki çapa arasından öğren (sesli saniye başına harf).
+            const dv = voicedAt - anchor.voiced;
+            const dl = r.letter - anchor.letter;
+            if (dv >= 1.5 && dl > 0) {
+              const observed = Math.max(1.5, Math.min(15, dl / dv));
+              rate = rateSamples === 0 ? observed : rate * 0.6 + observed * 0.4;
+              rateSamples++;
+            }
+            anchor = { letter: r.letter, voiced: voicedAt, index: r.index };
             misses = 0;
             lost = false;
           } else if (++misses >= FOLLOW_MISSES) {
@@ -91,26 +138,25 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
             const [g, second] = matcher.find(text, 2);
             const letters = text.replace(/\s/g, '').length;
             if (g && g.score >= CONFIDENT_SCORE && letters >= 15 && (!second || second.score < g.score - 0.05)) {
-              index = matcher.indexOf(g.surah, g.ayahEnd);
-              const r2 = matcher.locate(text, index - 2, index + 1);
-              if (r2) {
-                index = r2.index;
-                word = r2.word;
-              } else word = 0;
+              const gi = matcher.indexOf(g.surah, g.ayahEnd);
+              const r2 = matcher.locate(text, gi - 2, gi + 1);
+              anchor = { letter: r2 ? r2.letter : matcher.ayahLetter(gi), voiced: voicedAt, index: r2 ? r2.index : gi };
+              shown = anchor.letter;
               misses = 0;
               lost = false;
             } else lost = true;
           }
-          setState({ kind: 'following', index, word, heard, lost });
+          publish();
         }
       } catch (e) {
         console.error(e);
       }
+      clearInterval(ticker);
       rec.stop();
       recorder.current = null;
       if (!alive()) return;
       // Takip bitince son okunan ayetin kartını gösteriyoruz.
-      const row = matcher.rowAt(index);
+      const row = matcher.rowAt(matcher.positionAt(shown).index);
       setState({ kind: 'found', heard, matches: [{ surah: row[0], ayah: row[1], ayahEnd: row[1], score: 1 }] });
     },
     [matcher],
@@ -145,6 +191,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
       return;
     }
     recorder.current = rec;
+    console.debug('[takip] mikrofon açıldı', performance.now());
     const startedAt = Date.now();
     setState({ kind: 'listening', heard: '', startedAt });
 
@@ -167,6 +214,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
         }
         if (voiced - processedVoiced >= 0.5) {
           processedVoiced = voiced;
+          const voicedAt = voiced;
           const text = await transcribe(asr, rec.voiced(WINDOW_S));
           if (!alive()) return;
           if (acceptRequested.current) break;
@@ -180,7 +228,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
               // hangisi olduğunu anlamak için dinlemeye devam ederiz.
               const ambiguous = !!second && second.score >= m.score - 0.1;
               const ties = found.slice(1).filter((x) => x.score >= m.score - 0.03);
-              const cand = { match: m, heard: text, letters, ambiguous, ties };
+              const cand = { match: m, heard: text, letters, ambiguous, ties, voicedAt };
               if (better(best, cand)) best = cand;
               bestRef.current = best;
 

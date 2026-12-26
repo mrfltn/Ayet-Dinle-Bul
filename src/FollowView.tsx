@@ -109,8 +109,8 @@ export function FollowView({ matcher, index, word, lost, onStop }: Props) {
       placed.current = true;
     } else {
       Animated.parallel([
-        Animated.timing(pointerX, { toValue: x, duration: 700, easing: Easing.inOut(Easing.cubic), useNativeDriver: NATIVE }),
-        Animated.timing(pointerY, { toValue: y, duration: 700, easing: Easing.inOut(Easing.cubic), useNativeDriver: NATIVE }),
+        Animated.timing(pointerX, { toValue: x, duration: 350, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE }),
+        Animated.timing(pointerY, { toValue: y, duration: 350, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE }),
       ]).start();
     }
     // Okunan satır ekranın üst üçte birinde kalsın; sayfa yumuşakça akar.
