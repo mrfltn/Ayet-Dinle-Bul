@@ -71,6 +71,12 @@ export default function App() {
           </View>
         )}
 
+        {state.kind !== 'found' && (
+          <View style={styles.footer}>
+            <Text style={styles.tip}>Daha iyi bir sonuç için imama yakın bir noktada bulunun.</Text>
+          </View>
+        )}
+
         {state.kind === 'found' && (
           <Pressable style={styles.secondaryButton} onPress={reset}>
             <Text style={styles.secondaryButtonText}>Tekrar dinle</Text>
@@ -299,6 +305,8 @@ const styles = StyleSheet.create({
   guessLabel: { color: COLORS.muted, fontSize: 12, textAlign: 'center' },
   guessAction: { color: COLORS.accent, fontSize: 13, textAlign: 'center', marginTop: 6 },
   guessText: { color: COLORS.text, fontSize: 18, fontWeight: '600', textAlign: 'center', marginTop: 2 },
+  footer: { flexGrow: 1, justifyContent: 'flex-end', paddingTop: 32 },
+  tip: { color: COLORS.text, opacity: 0.45, fontSize: 13, textAlign: 'center' },
   phase: { color: COLORS.accent, fontSize: 20, fontWeight: '600', textAlign: 'center', marginTop: 8 },
   hint: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 6 },
   heardBox: { marginTop: 20, alignSelf: 'stretch' },
