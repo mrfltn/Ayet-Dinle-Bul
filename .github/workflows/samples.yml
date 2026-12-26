@@ -1,0 +1,36 @@
+# Denemeler için art arda okunan ayet kayıtlarını indirip "samples-v1" Release'ine koyar.
+name: Deneme kayıtlarını hazırla
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  samples:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kayıtları indir ve birleştir
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p s && cd s
+          fetch() { # okuyucu, sure, ilk ayet, son ayet, çıktı adı
+            : > list.txt
+            for a in $(seq $3 $4); do
+              f=$(printf "%03d%03d.mp3" $2 $a)
+              curl -sSfL "https://everyayah.com/data/$1/$f" -o "$1_$f" && echo "file '$1_$f'" >> list.txt
+            done
+            ffmpeg -loglevel error -f concat -safe 0 -i list.txt -ac 1 -ar 44100 "$5.wav"
+          }
+          fetch Alafasy_128kbps 2 255 257 alafasy_2_255-257
+          fetch Minshawy_Mujawwad_192kbps 2 255 257 minshawi_2_255-257
+          fetch Abdul_Basit_Mujawwad_128kbps 97 1 5 abdulbasit_97_1-5
+          fetch Husary_128kbps 67 1 6 husary_67_1-6
+          ls -la *.wav
+          tar -czf ../samples-follow.tar.gz *.wav
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete samples-v1 --repo "${{ github.repository }}" --yes --cleanup-tag || true
+          gh release create samples-v1 samples-follow.tar.gz --repo "${{ github.repository }}" --title samples-v1 --notes "Deneme kayıtları (everyayah.com)"
