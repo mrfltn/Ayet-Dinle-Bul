@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Match, QuranMatcher } from './quran/matcher';
 import { ListenState, MAX_LISTEN_MS, MIN_SCORE } from './useAyahListener';
-import { loadWhisper, MicRecorder, transcribe } from './engines/whisperWeb';
+import { loadWhisper, MicRecorder, SAMPLE_RATE, transcribe } from './engines/whisperWeb';
+import { loadTilawa, Position, TilawaEngine } from './engines/tilawaWeb';
 
 /** Bu kadar sesli (okunan) kısım toplanmadan ilk tanıma denenmez (saniye). */
 const FIRST_WINDOW_S = 3;
@@ -30,6 +31,9 @@ const BACKSTEP_LETTERS = 10;
 /** Takip en fazla bu kadar sürer (pil için) */
 const FOLLOW_MAX_MS = 45 * 60 * 1000;
 
+/** Tilawa takibe başlarken son bu kadar saniyelik sesi de dinler (yeri hemen bulsun diye). */
+const TILAWA_PREROLL_S = 20;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** ties: aynı puanla uyan diğer ayetler (aynı cümle Kuran'da birden fazla yerde geçiyorsa) */
@@ -54,6 +58,72 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
   const acceptRequested = useRef(false);
 
   useEffect(() => () => recorder.current?.stop(), []);
+
+  /**
+   * Canlı takip (Tilawa ile): ses 0,3 saniyelik parçalar halinde Tilawa'ya verilir, o da
+   * okunan ayeti ve kelimeyi anında söyler. Okuyucu susunca üçgen de bekler.
+   */
+  const followTilawa = useCallback(
+    async (rec: MicRecorder, engine: TilawaEngine, best: Best, alive: () => boolean) => {
+      if (!matcher) return;
+      let index = matcher.indexOf(best.match.surah, best.match.ayahEnd);
+      let word = 0;
+      let lost = false;
+      let lastLogged = -1;
+      const publish = () => {
+        if (index !== lastLogged) {
+          lastLogged = index;
+          console.debug('[takip] ayet', matcher.rowAt(index)[1], performance.now());
+        }
+        setState({ kind: 'following', index, word, heard: best.heard, lost, words: engine.words });
+      };
+      publish();
+
+      const session = engine.startFreeRecitation();
+      session.subscribe((e) => {
+        if (e.type !== 'position' || !alive() || stopRequested.current) return;
+        const p = e as Position;
+        if (p.state === 'lost') {
+          lost = true;
+          publish();
+          return;
+        }
+        // Tilawa emin değilse (aynı cümle birkaç yerde geçiyorsa) şu anki yere en yakın adayı seçiyoruz.
+        let pick: { idx: number; word: number } | null = null;
+        for (const c of p.observed) {
+          const idx = matcher.indexOf(c.word.surah, c.word.ayah);
+          if (idx < 0) continue;
+          const near = idx >= index - 2 && idx <= index + 6;
+          if (p.state === 'locked' || near) {
+            pick = { idx, word: c.word.word - 1 };
+            break;
+          }
+        }
+        if (!pick) return;
+        index = pick.idx;
+        word = Math.max(0, pick.word);
+        lost = false;
+        publish();
+      });
+      const push = (data: Float32Array) => {
+        session.pushAudio(data, SAMPLE_RATE).catch((err) => console.error('[tilawa] ses hatası', err));
+      };
+      // Önce son birkaç saniyeyi veriyoruz ki Tilawa okuyucunun yerini hemen bulsun.
+      push(rec.last(TILAWA_PREROLL_S));
+      const unsubscribe = rec.onChunk(push);
+
+      const startedAt = Date.now();
+      while (alive() && !stopRequested.current && Date.now() - startedAt < FOLLOW_MAX_MS) await sleep(300);
+      unsubscribe();
+      session.dispose();
+      rec.stop();
+      recorder.current = null;
+      if (!alive()) return;
+      const row = matcher.rowAt(index);
+      setState({ kind: 'found', heard: best.heard, matches: [{ surah: row[0], ayah: row[1], ayahEnd: row[1], score: 1 }] });
+    },
+    [matcher],
+  );
 
   /**
    * Canlı takip: okuyucu ilerledikçe hangi ayette ve kelimede olduğunu bulur.
@@ -266,7 +336,19 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     // Ayet bulunduysa (kendiliğinden ya da kullanıcı tahmine dokunduysa) canlı takibe geç.
     const accepted = !stopRequested.current && best && (acceptRequested.current || best.match.score >= MIN_SCORE) && Date.now() - startedAt < MAX_LISTEN_MS;
     if (accepted && best) {
-      await follow(rec, asr, best, alive);
+      // Takip için Tilawa'yı kullanıyoruz; yüklenemezse eski yönteme (Whisper ile tahmin) dönüyoruz.
+      let engine: TilawaEngine | null = null;
+      try {
+        engine = await loadTilawa();
+      } catch (e) {
+        console.error('Tilawa yüklenemedi', e);
+      }
+      if (!alive()) {
+        rec.stop();
+        return;
+      }
+      if (engine) await followTilawa(rec, engine, best, alive);
+      else await follow(rec, asr, best, alive);
       return;
     }
 
@@ -279,7 +361,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     } else {
       setState({ kind: 'notFound', heard: lastHeard });
     }
-  }, [matcher, follow]);
+  }, [matcher, follow, followTilawa]);
 
   /** Kullanıcı ekrandaki tahmine dokundu: beklemeden onu sonuç olarak göster. */
   const accept = useCallback(() => {
@@ -304,7 +386,10 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
 
   /** Modeli kullanıcı butona basmadan önce indirmeye başlar. */
   const preload = useCallback(() => {
-    loadWhisper().catch(() => {});
+    // Takip motorunu da (Tilawa) ayet bulma modeli bittikten sonra arkadan indiriyoruz.
+    loadWhisper()
+      .then(() => loadTilawa())
+      .catch(() => {});
   }, []);
 
   return { state, start, stop, reset, preload, accept };

@@ -56,7 +56,7 @@ export default function App() {
     return (
       <>
         <StatusBar style="dark" />
-        <FollowView matcher={matcher} index={state.index} word={state.word} lost={state.lost} onStop={stop} />
+        <FollowView matcher={matcher} index={state.index} word={state.word} lost={state.lost} words={state.words} onStop={stop} />
       </>
     );
   }

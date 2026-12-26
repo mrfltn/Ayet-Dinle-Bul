@@ -41,6 +41,8 @@ type Props = {
   index: number;
   word: number;
   lost: boolean;
+  /** Varsa mushaf (Osmanlı hattı) kelimeleri; takip motoru kelime sırasını bunlara göre verir. */
+  words?: string[][];
   onStop: () => void;
 };
 
@@ -52,7 +54,7 @@ const AFTER = 40;
  * Canlı takip ekranı: sure mushaf gibi kesintisiz satırlar halinde gösterilir. Yarı saydam yeşil
  * üçgen okunan kelimenin altında durur ve okumayla birlikte ilerler; sayfa da yavaşça akar.
  */
-export function FollowView({ matcher, index, word, lost, onStop }: Props) {
+export function FollowView({ matcher, index, word, lost, words, onStop }: Props) {
   const { height } = useWindowDimensions();
   const current = matcher.rowAt(index);
   const surahNo = current[0];
@@ -77,10 +79,15 @@ export function FollowView({ matcher, index, word, lost, onStop }: Props) {
     const list = [];
     for (let i = range.from; i <= range.to; i++) {
       const row = matcher.rowAt(i);
-      list.push({ index: i, number: row[1], words: displayWords(row[2]) });
+      const mushaf = words?.[i];
+      list.push({
+        index: i,
+        number: row[1],
+        words: mushaf ? mushaf.map((text, k) => ({ text, firstToken: k, lastToken: k })) : displayWords(row[2]),
+      });
     }
     return list;
-  }, [matcher, range]);
+  }, [matcher, range, words]);
 
   // Okunan kelimenin ekrandaki yeri
   const layouts = useRef(new Map<string, LayoutRectangle>());

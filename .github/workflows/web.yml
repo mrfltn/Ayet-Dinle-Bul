@@ -41,6 +41,11 @@ jobs:
           gh release download model-base-v1 --repo "${{ github.repository }}" --pattern whisper-quran.tar.gz --dir /tmp
           tar -xzf /tmp/whisper-quran.tar.gz -C public/models
           du -sh public/models/*
+          # Canlı takip motoru Tilawa'nın modelleri (MIT lisanslı, tilawa.yml ile kopyalandı)
+          mkdir -p public/tilawa/models/tilawa-v6-lite-int8/2 public/tilawa/models/tilawa-v6-verifier-int8/2
+          gh release download tilawa-v6 --repo "${{ github.repository }}" --pattern model.onnx --dir public/tilawa/models/tilawa-v6-lite-int8/2
+          gh release download tilawa-v6 --repo "${{ github.repository }}" --pattern verifier.onnx --dir public/tilawa/models/tilawa-v6-verifier-int8/2
+          du -sh public/tilawa/*
       - run: npx expo export --platform web
       - uses: actions/upload-pages-artifact@v3
         with:

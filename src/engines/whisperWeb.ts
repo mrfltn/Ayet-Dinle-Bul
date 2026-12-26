@@ -123,6 +123,15 @@ export class MicRecorder {
   private length = 0;
   private droppedVoiced = 0;
   private threshold = Infinity;
+  private listeners = new Set<(data: Float32Array) => void>();
+
+  /** Yeni gelen her ses parçasını (16 kHz) dinler; dinlemeyi bırakmak için dönen fonksiyonu çağırın. */
+  onChunk(listener: (data: Float32Array) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -137,6 +146,7 @@ export class MicRecorder {
       const data = resample(input, rate, SAMPLE_RATE);
       this.chunks.push({ data, rms: rms(data) });
       this.length += data.length;
+      this.listeners.forEach((l) => l(data));
       // Uzun takipte bellek dolmasın: son 3 dakikayı tutuyoruz.
       while (this.length - this.chunks[0].data.length > KEEP_SECONDS * SAMPLE_RATE) {
         const old = this.chunks.shift()!;
