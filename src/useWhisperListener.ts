@@ -11,10 +11,14 @@ const WINDOW_S = 28;
 const STEP_S = 2.5;
 const CONFIDENT_SCORE = 0.75;
 const CONFIDENT_LETTERS = 18;
+/** Aynı ayet art arda bu kadar turda en iyi tahmin çıkarsa sonuç kabul edilir. */
+const STABLE_ROUNDS = 2;
+const STABLE_SCORE = 0.65;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-type Best = { match: Match; heard: string; letters: number; ambiguous: boolean };
+/** ties: aynı puanla uyan diğer ayetler (aynı cümle Kuran'da birden fazla yerde geçiyorsa) */
+type Best = { match: Match; heard: string; letters: number; ambiguous: boolean; ties: Match[] };
 
 function better(a: Best | null, b: Best) {
   if (!a) return true;
@@ -29,6 +33,8 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
   const run = useRef(0);
   const recorder = useRef<MicRecorder | null>(null);
   const stopRequested = useRef(false);
+  /** Ekranda gösterilen en iyi tahmin (kullanıcı tahmine dokunursa bu gösterilir) */
+  const bestRef = useRef<Best | null>(null);
 
   useEffect(() => () => recorder.current?.stop(), []);
 
@@ -64,7 +70,9 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     setState({ kind: 'listening', heard: '', startedAt });
 
     let best: Best | null = null;
+    bestRef.current = null;
     let lastHeard = '';
+    let streak = { key: '', count: 0 };
     // Sessiz aralar sayılmaz: sadece okunan kısımların süresine bakıyoruz.
     let processedVoiced = 0;
     try {
@@ -83,23 +91,34 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
           if (!alive()) return;
           if (text) {
             lastHeard = text;
-            const [m, second] = matcher.find(text, 3);
+            const found = matcher.find(text, 3);
+            const [m, second] = found;
             const letters = text.replace(/\s/g, '').length;
             if (m && letters >= 12) {
               // Aynı ifade Kuran'da birden fazla yerde geçiyorsa (ör. "فبأي آلاء ربكما تكذبان")
               // hangisi olduğunu anlamak için dinlemeye devam ederiz.
               const ambiguous = !!second && second.score >= m.score - 0.1;
-              const cand = { match: m, heard: text, letters, ambiguous };
+              const ties = found.slice(1).filter((x) => x.score >= m.score - 0.03);
+              const cand = { match: m, heard: text, letters, ambiguous, ties };
               if (better(best, cand)) best = cand;
+              bestRef.current = best;
+
+              // Aynı ayet art arda tahmin ediliyorsa (ve aynı puanla başka bir ayete de uymuyorsa) kabul et.
+              // Hafızın okuyuşu yazıya biraz hatalı dökülse bile tahmin tutarlıysa doğrudur.
+              const key = `${m.surah}:${m.ayah}`;
+              const tie = !!second && second.score >= m.score - 0.03;
+              streak = key === streak.key && m.score >= STABLE_SCORE && !tie ? { key, count: streak.count + 1 } : { key, count: m.score >= STABLE_SCORE && !tie ? 1 : 0 };
+              const stable = streak.count >= STABLE_ROUNDS;
+
               // Kısa da olsa Kuran'da tek bir yere çok net uyuyorsa beklemeden gösteriyoruz.
               const clearlyUnique = m.score >= 0.85 && letters >= 12 && (!second || second.score <= m.score - 0.2);
-              if ((m.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS && !ambiguous) || clearlyUnique) {
+              if ((m.score >= CONFIDENT_SCORE && letters >= CONFIDENT_LETTERS && !ambiguous) || clearlyUnique || stable) {
                 best = cand;
                 setState({ kind: 'listening', heard: text, best: m, startedAt });
                 break;
               }
             }
-            setState({ kind: 'listening', heard: text, best: best?.match, startedAt });
+            setState({ kind: 'listening', heard: text, best: best?.match, ties: best?.ties, startedAt });
           }
         }
         if (finalPass) break;
@@ -123,6 +142,18 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     }
   }, [matcher]);
 
+  /** Kullanıcı ekrandaki tahmine dokundu: beklemeden onu sonuç olarak göster. */
+  const accept = useCallback(() => {
+    const best = bestRef.current;
+    if (!best || !matcher) return;
+    run.current++;
+    recorder.current?.stop();
+    recorder.current = null;
+    const matches = matcher.find(best.heard, 3).filter((m) => m.score >= MIN_SCORE);
+    const first = matches.find((m) => m.surah === best.match.surah && m.ayah === best.match.ayah);
+    setState({ kind: 'found', heard: best.heard, matches: first ? [first, ...matches.filter((m) => m !== first)] : [best.match, ...matches] });
+  }, [matcher]);
+
   const stop = useCallback(() => {
     stopRequested.current = true;
   }, []);
@@ -139,5 +170,5 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     loadWhisper().catch(() => {});
   }, []);
 
-  return { state, start, stop, reset, preload };
+  return { state, start, stop, reset, preload, accept };
 }

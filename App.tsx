@@ -41,7 +41,7 @@ function useMatcher() {
 
 export default function App() {
   const matcher = useMatcher();
-  const { state, start, stop, reset, preload } = useListener(matcher);
+  const { state, start, stop, reset, preload, accept } = useListener(matcher);
   useEffect(() => {
     // Modeli butona basılmadan önce indirmeye başlıyoruz ki bekleme kısalsın.
     if (matcher) preload();
@@ -67,7 +67,7 @@ export default function App() {
               disabled={!matcher || state.kind === 'loading'}
               onPress={state.kind === 'listening' ? stop : start}
             />
-            <StatusText state={state} ready={!!matcher} matcher={matcher} />
+            <StatusText state={state} ready={!!matcher} matcher={matcher} onAccept={accept} />
           </View>
         )}
 
@@ -123,7 +123,7 @@ function ListenButton(props: { listening: boolean; retry: boolean; disabled: boo
   );
 }
 
-function StatusText({ state, ready, matcher }: { state: ListenState; ready: boolean; matcher: QuranMatcher | null }) {
+function StatusText({ state, ready, matcher, onAccept }: { state: ListenState; ready: boolean; matcher: QuranMatcher | null; onAccept: () => void }) {
   if (!ready) return <Text style={styles.status}>Hazırlanıyor…</Text>;
   switch (state.kind) {
     case 'loading':
@@ -142,12 +142,19 @@ function StatusText({ state, ready, matcher }: { state: ListenState; ready: bool
           <ListeningPhase since={state.startedAt} />
           {state.best && matcher && state.best.score >= 0.6 ? (
             // Dinleme sürerken o ana kadarki en iyi tahmini gösteriyoruz.
-            <View style={styles.guess}>
-              <Text style={styles.guessLabel}>Şu an en yakın tahmin</Text>
-              <Text style={styles.guessText}>
-                {matcher.surahName(state.best.surah).tr} Suresi, {ayahLabel(state.best)}
+            <Pressable accessibilityRole="button" onPress={onAccept} style={({ pressed }) => [styles.guess, pressed && { opacity: 0.7 }]}>
+              <Text style={styles.guessLabel}>
+                {state.ties?.length ? 'Okunan kısım birkaç ayette aynen geçiyor' : 'Şu an en yakın tahmin'}
               </Text>
-            </View>
+              {[state.best, ...(state.ties ?? [])].map((m) => (
+                <Text key={`${m.surah}:${m.ayah}`} style={styles.guessText}>
+                  {matcher.surahName(m.surah).tr} Suresi, {ayahLabel(m)}
+                </Text>
+              ))}
+              <Text style={styles.guessAction}>
+                {state.ties?.length ? 'Hangisi olduğunu anlamak için dinliyorum. Beklemek istemezseniz dokunun.' : 'Doğruysa dokunun, hemen göstereyim'}
+              </Text>
+            </Pressable>
           ) : (
             <Text style={styles.hint}>Ayet bitince "Durdur"a basabilirsiniz.</Text>
           )}
@@ -290,6 +297,7 @@ const styles = StyleSheet.create({
   status: { color: COLORS.text, fontSize: 16, textAlign: 'center', marginTop: 8, lineHeight: 22 },
   guess: { marginTop: 14, paddingVertical: 10, paddingHorizontal: 18, borderRadius: 14, backgroundColor: COLORS.card },
   guessLabel: { color: COLORS.muted, fontSize: 12, textAlign: 'center' },
+  guessAction: { color: COLORS.accent, fontSize: 13, textAlign: 'center', marginTop: 6 },
   guessText: { color: COLORS.text, fontSize: 18, fontWeight: '600', textAlign: 'center', marginTop: 2 },
   phase: { color: COLORS.accent, fontSize: 20, fontWeight: '600', textAlign: 'center', marginTop: 8 },
   hint: { color: COLORS.muted, fontSize: 13, textAlign: 'center', marginTop: 6 },
