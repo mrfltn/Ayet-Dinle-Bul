@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { QuranData, QuranMatcher, Match } from './src/quran/matcher';
 import { ListenState, MAX_LISTEN_MS, SURE_SCORE, useAyahListener } from './src/useAyahListener';
 import { useWhisperListener } from './src/useWhisperListener';
+import { FollowView } from './src/FollowView';
 
 // Web sürümünde Kuran'a özel yapay zekâ modeli, iPhone uygulamasında (şimdilik) telefonun dikte özelliği.
 const useListener = Platform.OS === 'web' ? useWhisperListener : useAyahListener;
@@ -50,6 +51,15 @@ export default function App() {
     // Modeli butona basılmadan önce indirmeye başlıyoruz ki bekleme kısalsın.
     if (matcher) preload();
   }, [matcher, preload]);
+
+  if (state.kind === 'following' && matcher) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <FollowView matcher={matcher} index={state.index} word={state.word} lost={state.lost} onStop={stop} />
+      </>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -162,7 +172,7 @@ function StatusText({ state, ready, matcher, onAccept }: { state: ListenState; r
                 </Text>
               ))}
               <Text style={styles.guessAction}>
-                {state.ties?.length ? 'Hangisi olduğunu anlamak için dinliyorum. Beklemek istemezseniz dokunun.' : 'Doğruysa dokunun, hemen göstereyim'}
+                {state.ties?.length ? 'Hangisi olduğunu anlamak için dinliyorum. Beklemek istemezseniz dokunun.' : 'Doğruysa dokunun, takibe başlayalım'}
               </Text>
             </Pressable>
           ) : (

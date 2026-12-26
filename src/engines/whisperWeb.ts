@@ -6,9 +6,10 @@
  * (public/vendor ve public/models), ilk yüklemeden sonra tarayıcı önbelleğinde kalır.
  */
 
-import { Chunk, collectVoiced, rms, voicedSeconds } from './voiced';
+import { Chunk, collectVoiced, rms, voicedSeconds, voiceThreshold } from './voiced';
 
 export const SAMPLE_RATE = 16000;
+const KEEP_SECONDS = 180;
 
 /**
  * Kullanılan model klasörü (public/models altında). "tiny" modeli "base"in yarısı boyutunda ve
@@ -120,6 +121,8 @@ export class MicRecorder {
   private node: AudioNode | null = null;
   private chunks: Chunk[] = [];
   private length = 0;
+  private droppedVoiced = 0;
+  private threshold = Infinity;
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -134,6 +137,13 @@ export class MicRecorder {
       const data = resample(input, rate, SAMPLE_RATE);
       this.chunks.push({ data, rms: rms(data) });
       this.length += data.length;
+      // Uzun takipte bellek dolmasın: son 3 dakikayı tutuyoruz.
+      while (this.length - this.chunks[0].data.length > KEEP_SECONDS * SAMPLE_RATE) {
+        const old = this.chunks.shift()!;
+        this.length -= old.data.length;
+        // Atılan sesli kısmı da sayıyoruz ki toplam sesli süre hep artsın.
+        if (old.rms > this.threshold) this.droppedVoiced += old.data.length / SAMPLE_RATE;
+      }
     };
 
     // Ses, tarayıcının ayrı ses iş parçacığında (AudioWorklet) toplanır; böylece yapay zekâ
@@ -178,9 +188,10 @@ export class MicRecorder {
     return out;
   }
 
-  /** Şimdiye kadar duyulan sesli (okunan) kısımların toplam süresi (saniye) */
+  /** Şimdiye kadar duyulan sesli (okunan) kısımların toplam süresi (saniye); hiç azalmaz */
   voicedSeconds(): number {
-    return voicedSeconds(this.chunks, SAMPLE_RATE);
+    this.threshold = voiceThreshold(this.chunks);
+    return this.droppedVoiced + voicedSeconds(this.chunks, SAMPLE_RATE);
   }
 
   /** Sessiz aralar atılmış, en yeni sesli kısımlardan oluşan en fazla `seconds` saniyelik ses */

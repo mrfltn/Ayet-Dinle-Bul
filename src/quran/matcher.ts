@@ -40,16 +40,25 @@ export class QuranMatcher {
   /** corpus'taki her harfin ait olduğu ayetin sırası (0..6235) */
   private letterAyah: Uint16Array;
   private index = new Map<string, number[]>();
+  /** Her ayetin corpus içindeki başlangıç harfi (son eleman: corpus uzunluğu) */
+  private ayahStart: Int32Array;
+  /** Ayetlerin kelime sınırları (harf sırası olarak), gerektiğinde hesaplanır */
+  private wordEndsCache = new Map<number, number[]>();
 
   constructor(private data: QuranData) {
     const parts: string[] = [];
     const owners: number[] = [];
+    this.ayahStart = new Int32Array(data.ayahs.length + 1);
+    let offset = 0;
     data.ayahs.forEach((row, i) => {
       const text = compactArabic(row[2]);
+      this.ayahStart[i] = offset;
+      offset += text.length;
       parts.push(text);
       for (let k = 0; k < text.length; k++) owners.push(i);
     });
     this.corpus = parts.join('');
+    this.ayahStart[data.ayahs.length] = offset;
     this.letterAyah = Uint16Array.from(owners);
 
     for (let p = 0; p + GRAM <= this.corpus.length; p++) {
@@ -66,6 +75,52 @@ export class QuranMatcher {
 
   ayahRow(surah: number, ayah: number): AyahRow | undefined {
     return this.data.ayahs.find((r) => r[0] === surah && r[1] === ayah);
+  }
+
+  /** Ayetin genel sırası (0..6235) */
+  indexOf(surah: number, ayah: number): number {
+    return this.data.ayahs.findIndex((r) => r[0] === surah && r[1] === ayah);
+  }
+
+  rowAt(index: number): AyahRow {
+    return this.data.ayahs[index];
+  }
+
+  get ayahTotal() {
+    return this.data.ayahs.length;
+  }
+
+  /**
+   * Canlı takip için: duyulan yazının, [fromIdx, toIdx] ayetleri arasında nerede bittiğini bulur.
+   * Dönen `index` okuyucunun şu an bulunduğu ayet, `word` o ayette okunan son kelime.
+   */
+  locate(heard: string, fromIdx: number, toIdx: number): { index: number; word: number; score: number } | null {
+    const query = compactArabic(heard);
+    if (query.length < 6) return null;
+    fromIdx = Math.max(0, fromIdx);
+    toIdx = Math.min(this.data.ayahs.length - 1, toIdx);
+    const al = alignInside(query, this.corpus, this.ayahStart[fromIdx], this.ayahStart[toIdx + 1]);
+    const score = 1 - al.distance / query.length;
+    const last = Math.max(al.start, al.end - 1);
+    const index = this.letterAyah[last];
+    const inAyah = last - this.ayahStart[index];
+    const ends = this.wordEnds(index);
+    let word = ends.findIndex((e) => inAyah < e);
+    if (word < 0) word = ends.length - 1;
+    return { index, word, score };
+  }
+
+  /** Ayetteki her kelimenin bittiği harf sırası (boşluksuz, sadeleştirilmiş metinde) */
+  wordEnds(index: number): number[] {
+    let ends = this.wordEndsCache.get(index);
+    if (!ends) {
+      const words = this.data.ayahs[index][2].split(/\s+/).filter(Boolean);
+      ends = [];
+      // Sadeleştirme kelimeler arası harf birleştirebildiği için önekleri ayrı ayrı ölçüyoruz.
+      for (let k = 1; k <= words.length; k++) ends.push(compactArabic(words.slice(0, k).join(' ')).length);
+      this.wordEndsCache.set(index, ends);
+    }
+    return ends;
   }
 
   /** En iyi eşleşmeleri (en fazla `limit` tane, farklı ayetler) puana göre sıralı döndürür. */

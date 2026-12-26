@@ -15,6 +15,15 @@ const CONFIDENT_LETTERS = 18;
 const STABLE_ROUNDS = 2;
 const STABLE_SCORE = 0.65;
 
+/** Canlı takipte her tanımada kullanılan son sesli kısım (kısa = daha güncel ve hızlı) */
+const FOLLOW_WINDOW_S = 12;
+const FOLLOW_STEP_S = 2;
+const FOLLOW_SCORE = 0.6;
+/** Takipte bu kadar tur üst üste yer bulunamazsa okuyucu başka yere geçmiş olabilir */
+const FOLLOW_MISSES = 3;
+/** Takip en fazla bu kadar sürer (pil için) */
+const FOLLOW_MAX_MS = 45 * 60 * 1000;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** ties: aynı puanla uyan diğer ayetler (aynı cümle Kuran'da birden fazla yerde geçiyorsa) */
@@ -35,13 +44,83 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
   const stopRequested = useRef(false);
   /** Ekranda gösterilen en iyi tahmin (kullanıcı tahmine dokunursa bu gösterilir) */
   const bestRef = useRef<Best | null>(null);
+  /** Kullanıcı tahmine dokundu: aramayı bitirip takibe geç */
+  const acceptRequested = useRef(false);
 
   useEffect(() => () => recorder.current?.stop(), []);
+
+  /**
+   * Canlı takip: okuyucu ilerledikçe hangi ayette ve kelimede olduğunu bulur.
+   * Sadece bulunan yerin biraz öncesi ve sonrasına bakar; bulamazsa bütün Kuran'da arar.
+   */
+  const follow = useCallback(
+    async (rec: MicRecorder, asr: Awaited<ReturnType<typeof loadWhisper>>, best: Best, alive: () => boolean) => {
+      if (!matcher) return;
+      let index = matcher.indexOf(best.match.surah, best.match.ayahEnd);
+      const first = matcher.locate(best.heard, index - 2, index + 2);
+      let word = first && first.score >= FOLLOW_SCORE ? first.word : 0;
+      if (first && first.score >= FOLLOW_SCORE) index = first.index;
+      let heard = best.heard;
+      let misses = 0;
+      let lost = false;
+      setState({ kind: 'following', index, word, heard, lost });
+
+      const startedAt = Date.now();
+      let processedVoiced = rec.voicedSeconds();
+      try {
+        while (alive() && !stopRequested.current && Date.now() - startedAt < FOLLOW_MAX_MS) {
+          const voiced = rec.voicedSeconds();
+          if (voiced - processedVoiced < FOLLOW_STEP_S) {
+            await sleep(300);
+            continue;
+          }
+          processedVoiced = voiced;
+          const text = await transcribe(asr, rec.voiced(FOLLOW_WINDOW_S));
+          if (!alive() || stopRequested.current) break;
+          if (!text) continue;
+          heard = text;
+          const r = matcher.locate(text, index - 2, index + 6);
+          // Geri gitmeyi en fazla bir ayetle sınırlıyoruz (okuyucu bazen bir öncekini tekrar eder).
+          if (r && r.score >= FOLLOW_SCORE && r.index >= index - 1) {
+            if (r.index !== index || r.word >= word || r.index < index) word = r.word;
+            index = r.index;
+            misses = 0;
+            lost = false;
+          } else if (++misses >= FOLLOW_MISSES) {
+            // Okuyucu başka bir yere geçmiş olabilir: bütün Kuran'da ara.
+            const [g, second] = matcher.find(text, 2);
+            const letters = text.replace(/\s/g, '').length;
+            if (g && g.score >= CONFIDENT_SCORE && letters >= 15 && (!second || second.score < g.score - 0.05)) {
+              index = matcher.indexOf(g.surah, g.ayahEnd);
+              const r2 = matcher.locate(text, index - 2, index + 1);
+              if (r2) {
+                index = r2.index;
+                word = r2.word;
+              } else word = 0;
+              misses = 0;
+              lost = false;
+            } else lost = true;
+          }
+          setState({ kind: 'following', index, word, heard, lost });
+        }
+      } catch (e) {
+        console.error(e);
+      }
+      rec.stop();
+      recorder.current = null;
+      if (!alive()) return;
+      // Takip bitince son okunan ayetin kartını gösteriyoruz.
+      const row = matcher.rowAt(index);
+      setState({ kind: 'found', heard, matches: [{ surah: row[0], ayah: row[1], ayahEnd: row[1], score: 1 }] });
+    },
+    [matcher],
+  );
 
   const start = useCallback(async () => {
     if (!matcher) return;
     const id = ++run.current;
     stopRequested.current = false;
+    acceptRequested.current = false;
     const alive = () => run.current === id;
 
     let asr;
@@ -78,6 +157,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     try {
       while (alive()) {
         const timeUp = Date.now() - startedAt >= MAX_LISTEN_MS;
+        if (acceptRequested.current) break;
         const finalPass = stopRequested.current || timeUp;
         const voiced = rec.voicedSeconds();
         const ready = voiced >= FIRST_WINDOW_S && voiced - processedVoiced >= STEP_S;
@@ -89,6 +169,7 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
           processedVoiced = voiced;
           const text = await transcribe(asr, rec.voiced(WINDOW_S));
           if (!alive()) return;
+          if (acceptRequested.current) break;
           if (text) {
             lastHeard = text;
             const found = matcher.find(text, 3);
@@ -129,10 +210,20 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
       rec.stop();
       return;
     }
+    if (!alive()) {
+      rec.stop();
+      return;
+    }
+
+    // Ayet bulunduysa (kendiliğinden ya da kullanıcı tahmine dokunduysa) canlı takibe geç.
+    const accepted = !stopRequested.current && best && (acceptRequested.current || best.match.score >= MIN_SCORE) && Date.now() - startedAt < MAX_LISTEN_MS;
+    if (accepted && best) {
+      await follow(rec, asr, best, alive);
+      return;
+    }
+
     rec.stop();
     recorder.current = null;
-    if (!alive()) return;
-
     if (best && best.match.score >= MIN_SCORE) {
       // En iyi sonucu veren yazıyla alternatifleri de çıkarıyoruz.
       const matches = matcher.find(best.heard, 3).filter((m) => m.score >= MIN_SCORE);
@@ -140,18 +231,16 @@ export function useWhisperListener(matcher: QuranMatcher | null) {
     } else {
       setState({ kind: 'notFound', heard: lastHeard });
     }
-  }, [matcher]);
+  }, [matcher, follow]);
 
   /** Kullanıcı ekrandaki tahmine dokundu: beklemeden onu sonuç olarak göster. */
   const accept = useCallback(() => {
     const best = bestRef.current;
     if (!best || !matcher) return;
-    run.current++;
-    recorder.current?.stop();
-    recorder.current = null;
-    const matches = matcher.find(best.heard, 3).filter((m) => m.score >= MIN_SCORE);
-    const first = matches.find((m) => m.surah === best.match.surah && m.ayah === best.match.ayah);
-    setState({ kind: 'found', heard: best.heard, matches: first ? [first, ...matches.filter((m) => m !== first)] : [best.match, ...matches] });
+    acceptRequested.current = true;
+    // Takip ekranını hemen açıyoruz; arama turu bitince takip kaldığı yerden sürer.
+    const index = matcher.indexOf(best.match.surah, best.match.ayahEnd);
+    setState({ kind: 'following', index, word: 0, heard: best.heard, lost: false });
   }, [matcher]);
 
   const stop = useCallback(() => {

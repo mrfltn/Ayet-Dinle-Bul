@@ -20,6 +20,8 @@ export type ListenState =
   | { kind: 'loading'; progress: number }
   | { kind: 'listening'; heard: string; best?: Match; ties?: Match[]; startedAt: number }
   | { kind: 'found'; heard: string; matches: Match[] }
+  /** Canlı takip: index = okunan ayetin genel sırası, word = o ayette okunan kelime */
+  | { kind: 'following'; index: number; word: number; heard: string; lost: boolean }
   | { kind: 'notFound'; heard: string }
   | { kind: 'error'; message: string };
 
